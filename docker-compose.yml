@@ -1,0 +1,34 @@
+services:
+  vrpossible:
+    image: ghcr.io/bespokedb/vrpossible:latest
+    container_name: vrpossible
+    restart: unless-stopped
+    ports:
+      # Primary HTTPS WebUI Port (TLS 1.2/1.3 ECDHE+AEAD, HSTS enabled)
+      - "8443:443"
+      # HTTP WebUI Port - 100% off by default; only needed if TRAEFIK_ENABLED=true or during ephemeral LE HTTP-01
+      - "8080:80"
+    environment:
+      - PLATFORM=generic
+      - PUID=99
+      - PGID=100
+      - UMASK=0022
+      - TRAEFIK_ENABLED=false
+      # Generic Media Server ("Emby" or "Jellyfin") - blank by default
+      - MEDIA_SERVER=
+      - MEDIA_SERVER_URL=
+      - MEDIA_SERVER_KEY=
+      - MEDIA_PATH_MAP=
+      # Let's Encrypt / DigitalOcean DNS-01 (leave blank to use First-Startup Wizard)
+      - TLS_DOMAIN=
+      - LETSENCRYPT_EMAIL=
+      - DO_API_TOKEN=
+    volumes:
+      - /mnt/user/appdata/vrpossible:/config
+      - /mnt/user/:/media:ro
+    labels:
+      - "traefik.enable=false"
+      - "traefik.http.routers.vrpossible.rule=Host(`vr.example.io`)"
+      - "traefik.http.routers.vrpossible.entrypoints=websecure"
+      - "traefik.http.routers.vrpossible.tls=true"
+      - "traefik.http.services.vrpossible.loadbalancer.server.port=80"

@@ -1,0 +1,909 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VRPossible - Universal Browser VR Video Player</title>
+  <link rel="icon" type="image/png" href="/static/icon.png" />
+  <link rel="manifest" href="/static/manifest.json" />
+  <meta name="theme-color" content="#0f0f12" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <!-- 100% Self-Hosted Vendored Assets (Zero External CDN Requests) -->
+  <link href="/static/vendor/video-js.min.css" rel="stylesheet" />
+  <link href="/static/vendor/videojs-fantasy.css" rel="stylesheet" />
+  <link href="/static/css/app.css" rel="stylesheet" />
+</head>
+<body>
+  <a href="#mainStage" class="skip-link">Skip to player</a>
+
+  <!-- Top Control Toolbar -->
+  <header class="toolbar">
+    <div class="brand-mark">
+      <img src="/static/icon.png" alt="VRPossible" class="toolbar-logo" />
+      <span class="mobile-brand">VRPossible</span>
+    </div>
+
+    <button type="button" class="browse-btn" id="openLibraryBtn" aria-controls="libraryDrawer" aria-expanded="false" title="Open Media Library Drawer (L)">
+      📚 Library
+    </button>
+
+    <button type="button" class="action-btn mobile-menu-btn" id="mobileMenuBtn" aria-controls="toolbarControls" aria-expanded="false" aria-label="Toggle Controls Menu">
+      ☰ Menu
+    </button>
+
+    <div class="toolbar-controls" id="toolbarControls">
+      <div class="mobile-menu-header">
+        <strong>Controls &amp; Settings</strong>
+        <button type="button" class="icon-btn" id="closeMobileMenuBtn" aria-label="Close Menu">✕</button>
+      </div>
+
+      <label for="fileInput" class="action-btn" data-toolbar-item="local_file" title="Open a local video file from this device (O)">
+        📂 Local File
+      </label>
+      <input type="file" id="fileInput" accept="video/*,.mp4,.mkv,.webm,.mov,.m4v" />
+
+      <button type="button" class="action-btn" id="openFeaturesBtn" data-toolbar-item="features" title="View VRPossible Features &amp; Keyboard Shortcuts">
+        ✨ Features
+      </button>
+
+      <div class="toolbar-spacer" id="toolbarSpacer"></div>
+
+      <div class="toolbar-group" data-toolbar-item="hardware">
+        <label for="profileSelect">Hardware:</label>
+        <select id="profileSelect" title="Select Client Hardware Profile">
+          <option value="auto" selected>Auto-Detect</option>
+          <option value="apple_m5_m6">Apple Silicon (M5 / M6)</option>
+          <option value="apple_m1_m4">Apple Silicon (M1 - M4)</option>
+          <option value="dgpu">Dedicated GPU (RTX / Radeon / Arc A·B·C)</option>
+          <option value="igpu_post_arc">Post-Arc On-Die iGPU (Intel 12th+ / RDNA)</option>
+          <option value="igpu_pre_arc">Pre-Arc On-Die iGPU (Intel ≤11th / Vega)</option>
+          <option value="vr_headset">VR Headset Browser (Quest 3 / Vision)</option>
+          <option value="mobile">Mobile / Tablet</option>
+          <option value="maxed_out">🔥 Maxed Out (Unthrottled / Raw)</option>
+          <option value="custom">Custom...</option>
+        </select>
+        <button type="button" class="icon-btn" id="customProfileBtn" title="Customize Hardware & Renderer Settings" aria-label="Customize Hardware Settings">⚙️</button>
+      </div>
+
+      <div class="toolbar-group" data-toolbar-item="window">
+        <label for="sizeSelect">Window:</label>
+        <select id="sizeSelect" title="Player Window Size">
+          <option value="size-full">Fill Screen (Auto)</option>
+          <option value="size-mobile-9-16">Mobile Portrait (9:16)</option>
+          <option value="size-8k">XL - 8K (7680×4320)</option>
+          <option value="size-6k">6K (6144×3456)</option>
+          <option value="size-4k">4K UHD (3840×2160)</option>
+          <option value="size-1440">QHD (2560×1440)</option>
+          <option value="size-1080">Full HD (1920×1080)</option>
+          <option value="size-1600">HD+ (1600×900)</option>
+          <option value="size-1280" selected>HD (1280×720)</option>
+          <option value="size-960">Medium (960×540)</option>
+          <option value="size-710">Compact (710×355)</option>
+        </select>
+      </div>
+
+      <div class="toolbar-group" data-toolbar-item="format">
+        <label for="projectionSelect">Format:</label>
+        <select id="projectionSelect" title="Select VR Projection Format">
+          <option value="180_SBS" selected>180° Side-by-Side (SBS)</option>
+          <option value="180_TB">180° Top-Bottom (TB)</option>
+          <option value="180_MONO">180° Mono</option>
+          <option value="FISHEYE_180_SBS">180° Fisheye (SBS)</option>
+          <option value="FISHEYE_190_SBS">190° Fisheye (SBS)</option>
+          <option value="FISHEYE_200_SBS">200° Fisheye (MKX200 / RF5.2)</option>
+          <option value="360_SBS">360° Side-by-Side (SBS)</option>
+          <option value="360_TB">360° Top-Bottom (TB)</option>
+          <option value="360_MONO">360° Mono</option>
+          <option value="FLAT_CROP">Flat 2D (1 Eye)</option>
+          <option value="FLAT">Flat 2D (Raw)</option>
+        </select>
+      </div>
+
+      <button type="button" class="action-btn" id="eyeToggleBtn" data-toolbar-item="eye" aria-pressed="false" title="Switch Left / Right Eye (X)">
+        👁️ Eye: Left
+      </button>
+
+      <div class="toolbar-group" data-toolbar-item="speed">
+        <label for="speedSelect">Speed:</label>
+        <select id="speedSelect" title="Playback Speed">
+          <option value="0.5">0.5x</option>
+          <option value="0.75">0.75x</option>
+          <option value="1" selected>1x</option>
+          <option value="1.25">1.25x</option>
+          <option value="1.5">1.5x</option>
+          <option value="2">2x</option>
+        </select>
+      </div>
+
+      <button type="button" class="action-btn" id="recenterBtn" data-toolbar-item="recenter" title="Reset Camera Orientation & Zoom (R)">
+        🎯 Recenter
+      </button>
+
+      <button type="button" class="action-btn" id="unloadBtn" data-toolbar-item="unload" disabled title="Unload &amp; Reset Current Video (U)">
+        ⏏️ Unload
+      </button>
+
+      <button type="button" class="action-btn" id="subtitleBtn" data-toolbar-item="subtitles" aria-pressed="false" title="Toggle Subtitles / Captions (C) - drop .srt/.vtt files anytime">
+        💬 CC: Off
+      </button>
+
+      <button type="button" class="action-btn" id="theaterBtn" data-toolbar-item="theater" aria-pressed="false" title="Theater Mode - Hide Toolbar (H)">
+        🎬 Theater
+      </button>
+
+      <button type="button" class="action-btn autoplay-btn" id="autoplayBtn" data-toolbar-item="autoplay" aria-pressed="false" title="Auto-Play: Automatically start playback when opening a video (sticky)">
+        ▶️ Auto-Play: Off
+      </button>
+
+      <button type="button" class="action-btn incognito-btn" id="incognitoBtn" data-toolbar-item="incognito" aria-pressed="false" title="Incognito Mode: Do not report playback or watch history to Emby/Jellyfin">
+        🕵️ Incognito: Off
+      </button>
+
+      <button type="button" class="action-btn hidden" id="enterVrBtn" title="Opt-In Stereoscopic WebXR Headset Mode">
+        🥽 Enter VR
+      </button>
+
+      <button type="button" class="action-btn hidden" id="signOutBtn" title="Sign Out of VRPossible">
+        🚪 Sign Out
+      </button>
+
+      <button type="button" class="action-btn" id="openSettingsBtn" title="Server, Network &amp; TLS Settings">
+        🛠️ Settings
+      </button>
+
+      <div class="stats-badge" id="statsBadge" role="status" aria-live="polite" title="Decoded Resolution, Real Video FPS &amp; Active Hardware Tier"></div>
+    </div>
+  </header>
+
+  <!-- Prominent Warning Banner when RESET_AUTH=true wiped auth on startup -->
+  <div id="resetAuthBanner" class="reset-auth-banner hidden" role="alert">
+    <strong>⚠️ RESET_AUTH=true is active:</strong> Authentication was wiped on startup. Remove <code>RESET_AUTH</code> from your Docker environment variables and restart, or all accounts/PINs will be wiped again on next restart.
+  </div>
+
+  <!-- Centered Player Stage -->
+  <main class="stage" id="mainStage" tabindex="-1">
+    <h1 class="sr-only">VRPossible - Universal Browser VR Video Player</h1>
+    <!-- Title Bar Above Video Frame (populated from NFO / Emby / Jellyfin) -->
+    <div class="media-title-bar hidden" id="mediaTitleBar">
+      <h2 id="mediaTitleText"></h2>
+      <div class="media-title-pills" id="mediaTitlePills"></div>
+    </div>
+
+    <div class="player-wrapper size-1280" id="playerWrapper">
+      <!-- Initial Browse / Drag & Drop Screen -->
+      <div class="empty-state" id="emptyState">
+        <div class="drop-card" id="dropCard">
+          <img src="/static/icon.png" alt="VRPossible" class="drop-logo" />
+          <div class="drop-actions">
+            <button type="button" class="browse-btn" id="emptyLibraryBtn">📚 Open Media Library</button>
+            <button type="button" class="action-btn" id="emptyLocalBtn">📂 Open Local File</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Resume Position Prompt Banner (Emby / Jellyfin) -->
+      <div class="resume-banner hidden" id="resumeBanner" role="status" aria-live="polite">
+        <span id="resumeText">Resume from 00:00?</span>
+        <button type="button" class="browse-btn btn-sm" id="resumeConfirmBtn">Resume</button>
+        <button type="button" class="action-btn btn-sm" id="resumeDismissBtn">Start Over</button>
+      </div>
+
+      <!-- Theater Mode Floating Exit Pill -->
+      <button type="button" class="exit-theater-btn" id="exitTheaterBtn" title="Exit Theater Mode (H)">
+        ✕ Exit Theater (H)
+      </button>
+
+      <!-- 2D Screen-Space VR Subtitle Overlay -->
+      <div class="vr-subtitle-overlay" id="vrSubtitleOverlay" role="status" aria-live="polite"></div>
+
+      <!-- Video.js Element with Fantasy Theme -->
+      <video
+        id="vr-video"
+        class="video-js vjs-theme-fantasy vr-active"
+        controls
+        playsinline
+        preload="auto"
+      ></video>
+    </div>
+
+    <!-- Metadata, Actors (plain text), Description & Clickable Chapter Screencaps Below Video Frame -->
+    <section class="media-details-panel hidden" id="mediaDetailsPanel" aria-label="Video Details">
+      <div class="media-actors hidden" id="mediaActorsRow">
+        <strong>Actors:</strong> <span id="mediaActorsText"></span>
+      </div>
+      <p class="media-overview hidden" id="mediaOverviewText"></p>
+      <div class="media-chapters hidden" id="mediaChaptersSection">
+        <div class="chapters-heading">Chapters</div>
+        <div class="chapters-strip" id="mediaChaptersStrip"></div>
+      </div>
+    </section>
+
+    <footer class="site-footer" aria-label="Legal and Compliance">
+      <nav class="site-footer-nav" aria-label="Legal links">
+        <a href="/privacy">Privacy</a>
+        <a href="/terms">Terms</a>
+        <a href="/cookie">Cookies</a>
+        <a href="/retention">Retention</a>
+        <a href="/security">Security</a>
+        <a href="/accessibility">Accessibility</a>
+      </nav>
+    </footer>
+  </main>
+
+  <!-- Modal: Features & Keyboard Shortcuts -->
+  <dialog class="vr-modal" id="featuresDialog" closedby="any" aria-labelledby="featuresTitle">
+    <div class="modal-header">
+      <h2 id="featuresTitle">✨ VRPossible Features &amp; Shortcuts</h2>
+      <button type="button" class="icon-btn" data-close-dialog="featuresDialog" aria-label="Close">✕</button>
+    </div>
+    <div class="modal-body">
+      <fieldset class="wizard-section">
+        <legend>Core Capabilities</legend>
+        <ul class="features-list">
+          <li><strong>Universal Hardware Profiles:</strong> Presets for Apple Silicon (M5/M6 &amp; M1-M4), Dedicated GPUs (RTX / Radeon / Arc A·B·C), Post-Arc &amp; Pre-Arc On-Die iGPUs, plus Custom WebGL tuning.</li>
+          <li><strong>VR Projections:</strong> 180°/360° Equirectangular (SBS, TB, Mono), 180°/190°/200° Fisheye (MKX200 &amp; Canon RF5.2), Flat 2D, and opt-in WebXR headset mode.</li>
+          <li><strong>Emby, Jellyfin &amp; Local /media:</strong> Direct byte-range streaming, `.nfo` metadata &amp; actors, `.bif` single-eye seekbar hover thumbnails, and clickable chapter screencaps.</li>
+          <li><strong>Privacy &amp; Offline-First:</strong> Zero external CDNs, direct-play HEVC hardware check, and 🕵️ Incognito Mode to skip reporting watch history.</li>
+        </ul>
+      </fieldset>
+      <fieldset class="wizard-section">
+        <legend>Keyboard &amp; Mouse Shortcuts</legend>
+        <div class="shortcuts-grid">
+          <div><kbd>Drag</kbd> Look around scene</div>
+          <div><kbd>Wheel</kbd> Zoom FOV in / out</div>
+          <div><kbd>Click</kbd> Play / Pause</div>
+          <div><kbd>Double-Click</kbd> Toggle Fullscreen</div>
+          <div><kbd>L</kbd> Toggle Media Library</div>
+          <div><kbd>O</kbd> Open Local File</div>
+          <div><kbd>Space</kbd> Play / Pause</div>
+          <div><kbd>←</kbd> / <kbd>→</kbd> Skip 10s (<kbd>Ctrl/Cmd</kbd> 30s)</div>
+          <div><kbd>↑</kbd> / <kbd>↓</kbd> Volume ±5%</div>
+          <div><kbd>W/A/S/D</kbd> Pan camera</div>
+          <div><kbd>R</kbd> Recenter camera &amp; zoom</div>
+          <div><kbd>U</kbd> Unload current video</div>
+          <div><kbd>X</kbd> Swap Left / Right eyes</div>
+          <div><kbd>C</kbd> Toggle Subtitles (.srt/.vtt)</div>
+          <div><kbd>H</kbd> Theater Mode (hide toolbar)</div>
+          <div><kbd>Gamepad</kbd> Stick pan, triggers zoom, A play</div>
+          <div><kbd>M</kbd> / <kbd>F</kbd> Mute / Fullscreen</div>
+        </div>
+      </fieldset>
+      <div class="modal-footer">
+        <a href="/api/system/standalone/download" class="action-btn" download="VRPossible-Standalone.html">⬇️ Download Standalone (Offline file://)</a>
+        <button type="button" class="browse-btn" data-close-dialog="featuresDialog" autofocus>Close</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Navigation Drawer: Media Library (Native <dialog> + Scroll-Snap) -->
+  <dialog class="Drawer" id="libraryDrawer" aria-label="Media Library">
+    <div class="Drawer-scroller">
+      <section class="Drawer-sheet">
+        <div class="drawer-header">
+          <div class="drawer-title-row">
+            <div class="drawer-brand">
+              <img src="/static/icon.png" alt="" class="drawer-logo" />
+              <h2>Media Library</h2>
+            </div>
+            <button type="button" class="icon-btn" id="closeLibraryBtn" aria-label="Close Media Library" autofocus>✕</button>
+          </div>
+
+          <div class="drawer-tabs" role="tablist">
+            <button type="button" class="tab-btn active" data-tab="server" id="tabServerBtn" role="tab" aria-selected="true">Media Server</button>
+            <button type="button" class="tab-btn" data-tab="local" id="tabLocalBtn" role="tab" aria-selected="false">Local /media</button>
+            <button type="button" class="tab-btn" data-tab="favorites" id="tabFavoritesBtn" role="tab" aria-selected="false">⭐ Favorites</button>
+          </div>
+
+          <!-- Server Filter Bar -->
+          <div class="drawer-controls" id="serverControls">
+            <div class="view-pills" role="group" aria-label="Library View Filter">
+              <button type="button" class="view-pill active" data-view="all">All</button>
+              <button type="button" class="view-pill" data-view="continue">Continue Watching</button>
+              <button type="button" class="view-pill" data-view="recent">Recently Added</button>
+            </div>
+            <div class="drawer-subcontrols">
+              <select id="serverLibrarySelect" aria-label="Select Media Library">
+                <option value="">All Libraries</option>
+              </select>
+              <select id="serverSortSelect" aria-label="Sort Videos">
+                <option value="DateCreated:Descending">Newest</option>
+                <option value="SortName:Ascending">Title A-Z</option>
+                <option value="Runtime:Descending">Longest</option>
+              </select>
+            </div>
+            <input type="search" id="serverSearchInput" placeholder="Search title, actor, genre..." aria-label="Search Media Server" />
+            <div class="drawer-subcontrols">
+              <select id="serverGenreFilter" aria-label="Filter by Genre">
+                <option value="">All Genres</option>
+              </select>
+              <select id="serverStudioFilter" aria-label="Filter by Studio">
+                <option value="">All Studios</option>
+              </select>
+              <button type="button" class="action-btn btn-sm" id="serverRefreshBtn">↻</button>
+            </div>
+          </div>
+
+          <!-- Local /media Filter Bar -->
+          <div class="drawer-controls hidden" id="localControls">
+            <div class="breadcrumb-bar" id="localBreadcrumbs">/media</div>
+            <div class="drawer-subcontrols">
+              <input type="search" id="localSearchInput" placeholder="Filter folder or NFO metadata..." aria-label="Filter /media files" />
+              <button type="button" class="action-btn btn-sm" id="localRefreshBtn">↻</button>
+            </div>
+          </div>
+
+          <!-- Local VRPossible Favorites Filter Bar -->
+          <div class="drawer-controls hidden" id="favoritesControls">
+            <div class="drawer-subcontrols">
+              <input type="search" id="favoritesSearchInput" placeholder="Filter local favorites..." aria-label="Filter local favorites" />
+            </div>
+          </div>
+        </div>
+
+        <div class="drawer-body" id="libraryBody">
+          <div class="library-status" id="libraryStatus">Open a tab to browse media.</div>
+          <div class="folder-list" id="folderList"></div>
+          <div class="media-grid" id="mediaGrid"></div>
+          <div class="pagination-row hidden" id="serverPagination">
+            <button type="button" class="action-btn" id="prevPageBtn">← Prev</button>
+            <span id="pageInfo">Page 1</span>
+            <button type="button" class="action-btn" id="nextPageBtn">Next →</button>
+          </div>
+        </div>
+      </section>
+    </div>
+  </dialog>
+
+  <!-- Modal: Custom Hardware & Renderer Profile -->
+  <dialog class="vr-modal" id="customProfileDialog" closedby="any" aria-labelledby="customProfileTitle">
+    <div class="modal-header">
+      <h2 id="customProfileTitle">Hardware Profile Tuning</h2>
+      <button type="button" class="icon-btn" data-close-dialog="customProfileDialog" aria-label="Close">✕</button>
+    </div>
+    <form class="modal-body" id="customProfileForm">
+      <p class="modal-desc" id="detectedGpuSummary">Detected GPU: Inspecting WebGL2...</p>
+
+      <div class="form-grid">
+        <label class="field">
+          <span>Texture Upload Pipeline</span>
+          <select id="cfgUploadMode">
+            <option value="blit">Single-Eye 2D Canvas Blit (Best for Apple Silicon &amp; iGPU)</option>
+            <option value="raw">Direct GPU VideoTexture (Best for Dedicated GPUs)</option>
+          </select>
+        </label>
+
+        <label class="field">
+          <span>Max Eye Texture Resolution</span>
+          <select id="cfgMaxEyeRes">
+            <option value="1080">1080p (Ultra Fast)</option>
+            <option value="1440">1440p (Pre-Arc / Mobile)</option>
+            <option value="1920">1920p (Balanced)</option>
+            <option value="2048">2048px (Sharp 2K - M1-M4 / Post-Arc)</option>
+            <option value="2880">2880px (Ultra 3K - M5/M6)</option>
+            <option value="3840">3840px (4K Blit)</option>
+            <option value="0">Unscaled Raw (Direct Source)</option>
+          </select>
+        </label>
+
+        <label class="field">
+          <span>Render Pixel Ratio (DPR Cap): <strong id="cfgDprVal">1.5x</strong></span>
+          <input type="range" id="cfgPixelRatio" min="0.5" max="3.0" step="0.25" value="1.5" />
+        </label>
+
+        <label class="field">
+          <span>Sphere Mesh Geometry Detail</span>
+          <select id="cfgMeshDetail">
+            <option value="48x32">Low (48×32)</option>
+            <option value="64x48">Medium (64×48)</option>
+            <option value="80x56">High (80×56)</option>
+            <option value="96x64">Ultra (96×64)</option>
+            <option value="128x96">Extreme (128×96)</option>
+          </select>
+        </label>
+
+        <label class="field">
+          <span>Default Field of View (FOV): <strong id="cfgFovVal">75°</strong></span>
+          <input type="range" id="cfgFov" min="45" max="110" step="5" value="75" />
+        </label>
+
+        <label class="field">
+          <span>Mouse Drag Sensitivity: <strong id="cfgSensVal">0.22</strong></span>
+          <input type="range" id="cfgSensitivity" min="0.08" max="0.50" step="0.02" value="0.22" />
+        </label>
+
+        <label class="field">
+          <span>Lens Horizontal Offset: <strong id="cfgLensXVal">0.000</strong></span>
+          <input type="range" id="cfgLensOffsetX" min="-0.08" max="0.08" step="0.005" value="0" />
+        </label>
+
+        <label class="field">
+          <span>Lens Vertical Offset: <strong id="cfgLensYVal">0.000</strong></span>
+          <input type="range" id="cfgLensOffsetY" min="-0.08" max="0.08" step="0.005" value="0" />
+        </label>
+      </div>
+
+      <div class="checkbox-stack">
+        <label class="check-row">
+          <input type="checkbox" id="cfgAntialias" />
+          <span>Enable WebGL Antialiasing (recommended for Dedicated GPUs)</span>
+        </label>
+        <label class="check-row">
+          <input type="checkbox" id="cfgMetalWorkaround" />
+          <span>Keep 64×64 opaque &lt;video&gt; behind canvas (Apple Silicon CoreAnimation/Metal hardware decode lock)</span>
+        </label>
+        <label class="check-row">
+          <input type="checkbox" id="cfgInvertDrag" />
+          <span>Invert horizontal/vertical drag look-around</span>
+        </label>
+        <label class="check-row">
+          <input type="checkbox" id="cfgOptInWebXR" />
+          <span>Enable Opt-In WebXR Headset Button (off by default - desktop viewing is primary)</span>
+        </label>
+      </div>
+
+      <div class="modal-footer">
+        <button type="button" class="action-btn" id="resetCustomProfileBtn">Reset Defaults</button>
+        <button type="submit" class="browse-btn">Save &amp; Apply Custom Profile</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- HEVC hardware decode warning -->
+  <dialog class="vr-modal vr-modal-sm" id="hevcWarnDialog" closedby="any" aria-labelledby="hevcWarnTitle">
+    <div class="modal-header">
+      <h2 id="hevcWarnTitle">⚠️ HEVC Hardware Decoding Warning</h2>
+      <button type="button" class="icon-btn" data-close-dialog="hevcWarnDialog" aria-label="Close">✕</button>
+    </div>
+    <div class="modal-body">
+      <p id="hevcWarnMessage">
+        This video uses HEVC (H.265), and your current browser/OS does not report native HEVC hardware decoding support.
+        VRPossible is built for direct playback on modern hardware without server transcoding, so playback may show a black screen or fail to decode.
+      </p>
+      <p class="muted-note">
+        Recommended browsers: Safari or Chrome on Apple Silicon (M1-M6), Chrome/Edge on Windows with HEVC Video Extensions &amp; RTX/Radeon/Arc/12th-Gen+ GPU, or Quest Browser.
+      </p>
+      <label class="check-row">
+        <input type="checkbox" id="hevcDontShowAgain" />
+        <span>Don't show this again</span>
+      </label>
+      <div class="modal-footer">
+        <button type="button" class="browse-btn" id="hevcContinueBtn" autofocus>Continue Anyway</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Modal: First-Startup TLS (Let's Encrypt / DigitalOcean) & Setup Wizard -->
+  <dialog class="vr-modal vr-modal-lg" id="wizardDialog" aria-labelledby="wizardTitle">
+    <div class="modal-header">
+      <h2 id="wizardTitle">VRPossible First-Startup Setup Wizard</h2>
+      <button type="button" class="icon-btn" data-close-dialog="wizardDialog" aria-label="Close">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="wizard-intro">
+        Configure HTTPS certificates and your Emby/Jellyfin media server. VRPossible operates completely offline unless you choose Let's Encrypt certificate provisioning below.
+      </div>
+
+      <fieldset class="wizard-section">
+        <legend>Step 1: HTTPS Certificate Provisioning</legend>
+        <div class="radio-cards">
+          <label class="radio-card">
+            <input type="radio" name="wizTlsMode" value="digitalocean" checked />
+            <span><strong>Let's Encrypt + DigitalOcean API</strong><small>Automatic DNS-01 cert issuance &amp; renewal (works on private LAN IPs)</small></span>
+          </label>
+          <label class="radio-card">
+            <input type="radio" name="wizTlsMode" value="letsencrypt_dns" />
+            <span><strong>Standard Let's Encrypt (Manual DNS-01)</strong><small>No DigitalOcean required - works with any DNS provider via TXT record</small></span>
+          </label>
+          <label class="radio-card">
+            <input type="radio" name="wizTlsMode" value="letsencrypt_http" />
+            <span><strong>Standard Let's Encrypt (HTTP-01)</strong><small>Requires domain pointing to this server on Port 80</small></span>
+          </label>
+          <label class="radio-card">
+            <input type="radio" name="wizTlsMode" value="custom" />
+            <span><strong>Upload Custom Certificate</strong><small>Paste existing PEM fullchain &amp; private key</small></span>
+          </label>
+          <label class="radio-card">
+            <input type="radio" name="wizTlsMode" value="local_ca" />
+            <span><strong>Local Root CA</strong><small>Offline self-signed LAN Root CA with downloadable .crt</small></span>
+          </label>
+        </div>
+
+        <!-- DigitalOcean Panel -->
+        <form class="tls-panel" id="tlsPanel_digitalocean" data-no-submit>
+          <div class="form-grid">
+            <label class="field">
+              <span>Domain Name</span>
+              <input type="text" id="wizDoDomain" placeholder="vr.example.io" />
+            </label>
+            <label class="field">
+              <span>Let's Encrypt Email</span>
+              <input type="email" id="wizDoEmail" placeholder="admin@example.io" />
+            </label>
+            <label class="field field-full">
+              <span>DigitalOcean API Token</span>
+              <input type="password" id="wizDoToken" placeholder="dop_v1_..." autocomplete="off" />
+            </label>
+          </div>
+          <label class="check-row">
+            <input type="checkbox" id="wizDoUpdateDns" />
+            <span>Also create/update DigitalOcean DNS A record to my LAN IP:</span>
+            <input type="text" id="wizDoTargetIp" class="inline-ip-input" placeholder="192.168.1.50" />
+          </label>
+          <label class="check-row">
+            <input type="checkbox" id="wizDoStaging" />
+            <span>Use Let's Encrypt Staging environment (for testing without rate limits)</span>
+          </label>
+          <button type="button" class="browse-btn" id="wizProvisionDoBtn">Provision DigitalOcean Let's Encrypt Cert</button>
+        </form>
+
+        <!-- Standard Manual DNS-01 Panel -->
+        <div class="tls-panel hidden" id="tlsPanel_letsencrypt_dns">
+          <div class="form-grid">
+            <label class="field">
+              <span>Domain Name</span>
+              <input type="text" id="wizDnsDomain" placeholder="vr.example.io" />
+            </label>
+            <label class="field">
+              <span>Let's Encrypt Email</span>
+              <input type="email" id="wizDnsEmail" placeholder="admin@example.io" />
+            </label>
+          </div>
+          <label class="check-row">
+            <input type="checkbox" id="wizDnsStaging" />
+            <span>Use Let's Encrypt Staging environment</span>
+          </label>
+          <button type="button" class="browse-btn" id="wizStartDnsBtn">Generate DNS-01 TXT Challenge</button>
+
+          <div class="dns-challenge-box hidden" id="dnsChallengeBox">
+            <p>Add this TXT record in your DNS provider, wait 30-60 seconds, then click Verify:</p>
+            <div><strong>Name:</strong> <code id="dnsRecordName"></code></div>
+            <div><strong>Value:</strong> <code id="dnsRecordValue"></code></div>
+            <div class="dns-actions">
+              <button type="button" class="browse-btn" id="wizVerifyDnsBtn">Verify &amp; Issue Certificate</button>
+              <button type="button" class="action-btn" id="wizCancelDnsBtn">Cancel</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Standard HTTP-01 Panel -->
+        <div class="tls-panel hidden" id="tlsPanel_letsencrypt_http">
+          <div class="form-grid">
+            <label class="field">
+              <span>Domain Name</span>
+              <input type="text" id="wizHttpDomain" placeholder="vr.example.io" />
+            </label>
+            <label class="field">
+              <span>Let's Encrypt Email</span>
+              <input type="email" id="wizHttpEmail" placeholder="admin@example.io" />
+            </label>
+          </div>
+          <label class="check-row">
+            <input type="checkbox" id="wizHttpStaging" />
+            <span>Use Let's Encrypt Staging environment</span>
+          </label>
+          <button type="button" class="browse-btn" id="wizProvisionHttpBtn">Issue Standard HTTP-01 Cert</button>
+        </div>
+
+        <!-- Custom Cert Upload Panel -->
+        <div class="tls-panel hidden" id="tlsPanel_custom">
+          <label class="field">
+            <span>Fullchain Certificate (PEM)</span>
+            <textarea id="wizCustomCert" rows="4" placeholder="-----BEGIN CERTIFICATE-----"></textarea>
+          </label>
+          <label class="field">
+            <span>Private Key (PEM)</span>
+            <textarea id="wizCustomKey" rows="4" placeholder="-----BEGIN PRIVATE KEY-----"></textarea>
+          </label>
+          <button type="button" class="browse-btn" id="wizSaveCustomCertBtn">Validate &amp; Save Custom Cert</button>
+        </div>
+
+        <!-- Local Root CA Panel -->
+        <div class="tls-panel hidden" id="tlsPanel_local_ca">
+          <p>VRPossible has generated a persistent Local Root CA in <code>/config/certs/local/</code> with zero internet contact. Download and trust the CA certificate on your devices if you want green padlock HTTPS on LAN IPs.</p>
+          <div class="inline-actions">
+            <a href="/api/wizard/ca.crt" class="action-btn" download="vrpossible-root-ca.crt">⬇️ Download Root CA (.crt)</a>
+            <button type="button" class="browse-btn" id="wizUseLocalCaBtn">Use Local Root CA</button>
+          </div>
+        </div>
+
+        <div class="status-output hidden" id="wizardTlsStatus"></div>
+      </fieldset>
+
+      <fieldset class="wizard-section">
+        <legend>Step 2: Media Server (Optional: Emby / Jellyfin)</legend>
+        <form class="form-grid" data-no-submit>
+          <label class="field">
+            <span>Media Server</span>
+            <select id="wizMediaServer">
+              <option value="">None (Use /media mount &amp; Local Files only)</option>
+              <option value="Emby">Emby</option>
+              <option value="Jellyfin">Jellyfin</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Media Server URL</span>
+            <input type="url" id="wizMediaUrl" placeholder="http://192.168.1.50:8096" />
+          </label>
+          <label class="field">
+            <span>Media Server Key</span>
+            <input type="password" id="wizMediaKey" placeholder="API Key from Emby/Jellyfin" autocomplete="off" />
+          </label>
+          <label class="field">
+            <span>Local Mount Path Map (optional)</span>
+            <input type="text" id="wizPathMap" placeholder="/data/vr:/media/vr" />
+          </label>
+        </form>
+      </fieldset>
+
+      <div class="modal-footer">
+        <button type="button" class="action-btn" data-close-dialog="wizardDialog">Skip for Now</button>
+        <button type="button" class="action-btn" id="wizFinishSkipAuthBtn">Save &amp; Skip Auth</button>
+        <button type="button" class="browse-btn" id="wizFinishBtn">Save &amp; Continue to Auth →</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Modal: Server, Network Diagnostics & TLS Settings -->
+  <dialog class="vr-modal vr-modal-lg" id="settingsDialog" closedby="any" aria-labelledby="settingsTitle">
+    <div class="modal-header">
+      <h2 id="settingsTitle">VRPossible Settings</h2>
+      <button type="button" class="icon-btn" data-close-dialog="settingsDialog" aria-label="Close">✕</button>
+    </div>
+    <div class="modal-body">
+      <fieldset class="wizard-section">
+        <legend>Media Server Connection (Emby / Jellyfin)</legend>
+        <form class="form-grid" data-no-submit>
+          <label class="field">
+            <span>Media Server</span>
+            <select id="setMediaServer">
+              <option value="">Disabled (/media &amp; local files only)</option>
+              <option value="Emby">Emby</option>
+              <option value="Jellyfin">Jellyfin</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Media Server URL</span>
+            <input type="url" id="setMediaUrl" placeholder="http://192.168.1.50:8096" />
+          </label>
+          <label class="field">
+            <span>Media Server Key <small id="setKeyStatus"></small></span>
+            <input type="password" id="setMediaKey" placeholder="Leave blank to keep existing key" autocomplete="off" />
+          </label>
+          <label class="field">
+            <span>Media Path Map</span>
+            <input type="text" id="setPathMap" placeholder="/data/vr:/media/vr" />
+          </label>
+        </form>
+        <div class="inline-actions">
+          <button type="button" class="action-btn" id="testMediaConnBtn">🔌 Test Media Server Connection</button>
+          <span id="testMediaConnResult" class="muted-note"></span>
+        </div>
+      </fieldset>
+
+      <fieldset class="wizard-section">
+        <legend>Toolbar Menu Picker &amp; Order</legend>
+        <p class="muted-note" style="margin: 0;">Drag rows (or use ▲ / ▼) to reorder your top toolbar and toggle controls on or off. Library and Settings are always pinned.</p>
+        <div class="toolbar-picker-list" id="toolbarPickerList" role="list"></div>
+        <div class="inline-actions">
+          <button type="button" class="action-btn btn-sm" id="resetToolbarPickerBtn">↺ Reset Toolbar Defaults</button>
+        </div>
+      </fieldset>
+
+      <fieldset class="wizard-section">
+        <legend>Authentication &amp; Access Control</legend>
+        <div id="authStatusSummary" class="muted-note">Mode: Disabled (Open Access)</div>
+        <div class="inline-actions" style="margin-top: 8px;">
+          <button type="button" class="action-btn" id="openAuthWizardBtn">🔒 Configure Authentication</button>
+        </div>
+        <div id="sqliteUsersPanel" class="hidden" style="margin-top: 10px;">
+          <div id="sqliteUsersList" class="user-list"></div>
+          <form class="form-grid" style="margin-top: 8px;" data-no-submit>
+            <label class="field">
+              <span>New Username</span>
+              <input type="text" id="newSqliteUsername" placeholder="username" autocomplete="off" />
+            </label>
+            <label class="field">
+              <span>Password (min 6 chars)</span>
+              <input type="password" id="newSqlitePassword" placeholder="password" autocomplete="new-password" />
+            </label>
+            <label class="field">
+              <span>Role</span>
+              <select id="newSqliteRole">
+                <option value="user">User</option>
+                <option value="admin">Admin</option>
+              </select>
+            </label>
+          </form>
+          <div class="inline-actions" style="margin-top: 8px;">
+            <button type="button" class="action-btn btn-sm" id="addSqliteUserBtn">+ Add Local User</button>
+            <span id="sqliteUserMsg" class="muted-note"></span>
+          </div>
+        </div>
+      </fieldset>
+
+      <fieldset class="wizard-section">
+        <legend>TLS &amp; Certificates</legend>
+        <div id="tlsStatusSummary" class="muted-note">Loading TLS info...</div>
+        <div class="inline-actions" style="margin-top: 10px;">
+          <button type="button" class="action-btn" id="reopenWizardBtn">🔐 Open Let's Encrypt / TLS Wizard</button>
+          <a href="/api/wizard/ca.crt" class="action-btn" download="vrpossible-root-ca.crt">⬇️ Download Local Root CA</a>
+        </div>
+      </fieldset>
+
+      <fieldset class="wizard-section">
+        <legend>Offline Standalone Player (file://)</legend>
+        <p class="muted-note" style="margin: 0;">Download a single self-contained HTML file to play local VR videos directly in any browser with no server or internet connection required.</p>
+        <div class="inline-actions" style="margin-top: 8px;">
+          <a href="/api/system/standalone/download" class="action-btn" download="VRPossible-Standalone.html">⬇️ Download Standalone HTML</a>
+        </div>
+      </fieldset>
+
+      <div class="modal-footer">
+        <button type="button" class="action-btn" data-close-dialog="settingsDialog">Close</button>
+        <button type="button" class="browse-btn" id="saveSettingsBtn">Save Settings</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Modal: Unprotected Media Server Warning -->
+  <dialog class="vr-modal vr-modal-sm" id="authWarnDialog" closedby="any" aria-labelledby="authWarnTitle">
+    <div class="modal-header">
+      <h2 id="authWarnTitle">🔒 No Authentication Enabled</h2>
+      <button type="button" class="icon-btn" data-close-dialog="authWarnDialog" aria-label="Close">✕</button>
+    </div>
+    <div class="modal-body">
+      <p>Your connected media server or local <code>/media</code> library is currently accessible without a login. Would you like to set up authentication now?</p>
+      <label class="check-row">
+        <input type="checkbox" id="authWarnDontShow" />
+        <span>Don't show this message again</span>
+      </label>
+      <div class="modal-footer">
+        <button type="button" class="action-btn" id="authWarnContinueBtn">Continue Without Auth</button>
+        <button type="button" class="browse-btn" id="authWarnSetupBtn" autofocus>Yes, Set Up Auth</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Modal: 3-Mode Authentication Setup Wizard -->
+  <dialog class="vr-modal" id="authWizardDialog" closedby="any" aria-labelledby="authWizardTitle">
+    <div class="modal-header">
+      <h2 id="authWizardTitle">🔒 Authentication Setup Wizard</h2>
+      <button type="button" class="icon-btn" data-close-dialog="authWizardDialog" aria-label="Close">✕</button>
+    </div>
+    <div class="modal-body" id="authWizardForm">
+      <div id="authWizResetNotice" class="reset-auth-inline hidden" role="alert">
+        <strong>⚠️ RESET_AUTH=true is still set!</strong> Remove <code>RESET_AUTH</code> from your Docker environment variables before restarting, or any auth you save here will be wiped on next restart.
+      </div>
+      <fieldset class="wizard-section">
+        <legend>Choose Authentication Method</legend>
+        <div class="radio-cards">
+          <label class="radio-card" id="authModeMediaCard">
+            <input type="radio" name="authMode" id="authModeMedia" value="media_server" />
+            <div>
+              <strong>Per-user authentication via Media Server</strong>
+              <small id="authModeMediaHint">Users sign in with their Emby/Jellyfin credentials &amp; library permissions.</small>
+            </div>
+          </label>
+          <label class="radio-card">
+            <input type="radio" name="authMode" id="authModeSqlite" value="local_sqlite" />
+            <div>
+              <strong>Local SQLite User Database</strong>
+              <small>Store local usernames &amp; salted scrypt password hashes in /config/vrpossible.db.</small>
+            </div>
+          </label>
+          <label class="radio-card">
+            <input type="radio" name="authMode" id="authModePin" value="pin" />
+            <div>
+              <strong>PIN-Based Login</strong>
+              <small>No username: prompts for a PIN when opening VRPossible (with optional Remember me).</small>
+            </div>
+          </label>
+          <label class="radio-card" id="authModeNoneCard">
+            <input type="radio" name="authMode" id="authModeNone" value="none" />
+            <div>
+              <strong>API with no Web Authentication</strong>
+              <small>Uses your configured Emby/Jellyfin API key with no web login prompt (ideal for trusted LAN or external Authelia/Traefik auth).</small>
+            </div>
+          </label>
+        </div>
+      </fieldset>
+
+      <form id="authWizSqliteFields" class="wizard-section hidden" novalidate>
+        <div class="form-grid">
+          <label class="field">
+            <span>Admin Username</span>
+            <input type="text" id="authWizAdminUser" placeholder="admin" autocomplete="username" />
+          </label>
+          <label class="field">
+            <span>Admin Password (min 6 chars)</span>
+            <input type="password" id="authWizAdminPass" placeholder="••••••••" autocomplete="new-password" />
+          </label>
+          <label class="field">
+            <span>Confirm Password</span>
+            <input type="password" id="authWizAdminPassConfirm" placeholder="••••••••" autocomplete="new-password" />
+          </label>
+        </div>
+      </form>
+
+      <form id="authWizPinFields" class="wizard-section hidden" novalidate>
+        <input type="text" id="authWizPinUser" name="username" autocomplete="username" value="vrpossible-pin" class="sr-only" tabindex="-1" aria-hidden="true" readonly />
+        <div class="form-grid">
+          <label class="field">
+            <span>Access PIN (4-32 characters)</span>
+            <input type="password" id="authWizPin" inputmode="numeric" placeholder="••••" autocomplete="new-password" />
+          </label>
+          <label class="field">
+            <span>Confirm PIN</span>
+            <input type="password" id="authWizPinConfirm" inputmode="numeric" placeholder="••••" autocomplete="new-password" />
+          </label>
+        </div>
+      </form>
+
+      <fieldset class="wizard-section">
+        <legend>Options</legend>
+        <div class="checkbox-stack">
+          <label class="check-row" id="authProtectLocalRow">
+            <input type="checkbox" id="authProtectLocalCheck" checked />
+            <span>Use Media Server auth for local <code>/media</code> storage too</span>
+          </label>
+          <label class="check-row" id="authAllowRememberRow">
+            <input type="checkbox" id="authAllowRememberCheck" checked />
+            <span>Allow &ldquo;Remember me&rdquo; (30-day session) on login screen</span>
+          </label>
+        </div>
+      </fieldset>
+
+      <div id="authWizardStatus" class="status-output"></div>
+
+      <div class="modal-footer">
+        <button type="button" class="action-btn" id="authWizSkipBtn" data-close-dialog="authWizardDialog">Skip for Now</button>
+        <button type="button" class="browse-btn" id="authWizSaveBtn">Save Authentication</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Modal: Mandatory Login Gate -->
+  <dialog class="vr-modal vr-modal-sm" id="loginDialog" aria-labelledby="loginTitle">
+    <div class="modal-header">
+      <h2 id="loginTitle">🔒 Sign In</h2>
+    </div>
+    <div class="modal-body" id="loginForm">
+      <p class="modal-desc" id="loginSubtitle">Sign in to access VRPossible.</p>
+      <form id="loginUserFields" class="form-grid" novalidate>
+        <label class="field field-full">
+          <span>Username</span>
+          <input type="text" id="loginUsername" autocomplete="username" />
+        </label>
+        <label class="field field-full">
+          <span>Password</span>
+          <input type="password" id="loginPassword" autocomplete="current-password" />
+        </label>
+      </form>
+      <form id="loginPinFields" class="form-grid hidden" novalidate>
+        <input type="text" id="loginPinUser" name="username" autocomplete="username" value="vrpossible-pin" class="sr-only" tabindex="-1" aria-hidden="true" readonly />
+        <label class="field field-full">
+          <span>PIN</span>
+          <input type="password" id="loginPin" inputmode="numeric" autocomplete="current-password" />
+        </label>
+      </form>
+      <label class="check-row" id="loginRememberRow">
+        <input type="checkbox" id="loginRememberCheck" />
+        <span>Remember me (30 days)</span>
+      </label>
+      <div id="loginError" class="status-output" role="alert"></div>
+      <div class="modal-footer" style="flex-direction: column; gap: 8px;">
+        <button type="button" class="browse-btn" id="loginSubmitBtn" style="width: 100%; justify-content: center;">Sign In</button>
+        <button type="button" class="action-btn hidden" id="loginGuestBtn" style="width: 100%; justify-content: center;">👤 Continue as Guest (Local Files Only)</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Vendored Three.js & Video.js -->
+  <script src="/static/vendor/three.min.js"></script>
+  <script src="/static/vendor/video.min.js"></script>
+
+  <!-- VRPossible ES Modules -->
+  <script type="module" src="/static/js/app.js"></script>
+</body>
+</html>

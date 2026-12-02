@@ -1,0 +1,15 @@
+# Local secrets & workspace customizations
+.env
+.agents/
+
+# Python & linting caches
+__pycache__/
+*.py[cod]
+.venv/
+.ruff_cache/
+
+# Local certs & macOS metadata
+*.pem
+*.key
+*.crt
+.DS_Store

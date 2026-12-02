@@ -1,0 +1,97 @@
+# ZimaOS / CasaOS Compose Template for VRPossible
+name: vrpossible
+services:
+  vrpossible:
+    image: ghcr.io/bespokedb/vrpossible:latest
+    container_name: vrpossible
+    restart: unless-stopped
+    ports:
+      - target: 443
+        published: "8443"
+        protocol: tcp
+      - target: 80
+        published: "8080"
+        protocol: tcp
+    environment:
+      - PLATFORM=zimaos
+      - PUID=1000
+      - PGID=1000
+      - UMASK=0022
+      - TRAEFIK_ENABLED=false
+      - MEDIA_SERVER=
+      - MEDIA_SERVER_URL=
+      - MEDIA_SERVER_KEY=
+      - MEDIA_PATH_MAP=
+      - TLS_DOMAIN=
+      - LETSENCRYPT_EMAIL=
+      - DO_API_TOKEN=
+    volumes:
+      - type: bind
+        source: /DATA/AppData/vrpossible/config
+        target: /config
+      - type: bind
+        source: /media/ZimaOS-HD/Media/Movies
+        target: /media
+        read_only: true
+    labels:
+      - "traefik.enable=false"
+      - "traefik.http.routers.vrpossible.rule=Host(`vr.example.io`)"
+      - "traefik.http.routers.vrpossible.entrypoints=websecure"
+      - "traefik.http.routers.vrpossible.tls=true"
+      - "traefik.http.services.vrpossible.loadbalancer.server.port=80"
+    x-casaos:
+      envs:
+        - container: TRAEFIK_ENABLED
+          description:
+            en_us: "Set true ONLY when terminating TLS in Traefik (keeps port 80 open). Leave false to keep port 80 100% off."
+        - container: MEDIA_SERVER
+          description:
+            en_us: "Enter Media Server: Emby, Jellyfin"
+        - container: MEDIA_SERVER_URL
+          description:
+            en_us: "Base URL of your Emby or Jellyfin server"
+        - container: MEDIA_SERVER_KEY
+          description:
+            en_us: "API Key for Emby or Jellyfin"
+        - container: MEDIA_PATH_MAP
+          description:
+            en_us: "Optional server-to-container path map for direct /media reads (e.g., /data/vr:/media/vr)"
+        - container: TLS_DOMAIN
+          description:
+            en_us: "Domain for Let's Encrypt auto-provisioning (leave blank for First-Startup Wizard)"
+        - container: LETSENCRYPT_EMAIL
+          description:
+            en_us: "Email for Let's Encrypt registration and expiry notices"
+        - container: DO_API_TOKEN
+          description:
+            en_us: "Optional DigitalOcean API token for automatic DNS-01 certificates"
+      ports:
+        - container: "443"
+          description:
+            en_us: "HTTPS WebUI Port (TLS 1.2/1.3 ECDHE+AEAD, HSTS enabled)"
+        - container: "80"
+          description:
+            en_us: "Disabled (100% off) by default. Only needed if TRAEFIK_ENABLED=true or during ephemeral Let's Encrypt HTTP-01"
+      volumes:
+        - container: /config
+          description:
+            en_us: "Persistent configuration & TLS certificates"
+        - container: /media
+          description:
+            en_us: "Read-only VR media folder (.mp4, .nfo, .bif)"
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: vrpossible
+  title:
+    en_us: VRPossible
+  tagline:
+    en_us: Universal browser VR video player with Emby/Jellyfin & .bif/.nfo support
+  author: BespokeDB
+  icon: https://raw.githubusercontent.com/bespokedb/VRPossible/main/assets/icon.png
+  scheme: https
+  port_map: "8443"
+  index: /
+  category: Media

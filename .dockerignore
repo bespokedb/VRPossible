@@ -1,0 +1,26 @@
+# VCS & CI
+.git
+.github
+.gitignore
+
+# Local workspace & caches
+.agents
+.env
+.venv
+.ruff_cache
+__pycache__
+*.py[cod]
+.DS_Store
+
+# Non-runtime project files
+assets
+tests
+docs
+deploy
+docker-compose.yml
+mkdocs.yml
+.readthedocs.yaml
+pyproject.toml
+README.md
+LICENSE
+SECURITY.md

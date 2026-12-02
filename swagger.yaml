@@ -1,0 +1,817 @@
+openapi: 3.1.0
+info:
+  title: VRPossible API
+  version: 1.0.0
+  description: >
+    Self-hosted browser VR video player API for Unraid, TrueNAS SCALE, ZimaOS / CasaOS,
+    and Docker. Supports Emby and Jellyfin integration, local /media HTTP 206 streaming,
+    .nfo/.bif/.srt/.vtt sidecars, server-side SQLite Favorites, 3-mode authentication,
+    Turnkey TLS provisioning, and offline file:// standalone HTML export.
+  license:
+    name: MIT
+    url: https://github.com/bespokedb/VRPossible/blob/main/LICENSE
+  contact:
+    name: BespokeDB
+    url: https://github.com/bespokedb/VRPossible
+    email: support@bespokedb.cloud
+
+servers:
+  - url: https://{host}:{port}
+    description: Self-hosted VRPossible HTTPS server
+    variables:
+      host:
+        default: localhost
+      port:
+        default: "8443"
+
+tags:
+  - name: system
+    description: Health probes, runtime settings, diagnostics, and standalone HTML export
+  - name: auth
+    description: 3-mode authentication (Media Server pass-through, Local SQLite, PIN) and user management
+  - name: library
+    description: Emby/Jellyfin browsing, local /media HTTP 206 streaming, .bif/.nfo/subtitles, and SQLite Favorites
+  - name: wizard
+    description: First-startup TLS provisioning (DigitalOcean DNS-01, Let's Encrypt, Custom PEM, Local Root CA)
+  - name: legal
+    description: Self-hosted compliance pages and RFC 9116 /.well-known/security.txt
+
+components:
+  securitySchemes:
+    SessionCookie:
+      type: apiKey
+      in: cookie
+      name: vrpossible_session
+      description: HttpOnly; Secure; SameSite=Strict session cookie issued by POST /api/auth/login.
+  schemas:
+    LoginRequest:
+      type: object
+      properties:
+        username:
+          type: string
+        password:
+          type: string
+          format: password
+        pin:
+          type: string
+          format: password
+        remember_me:
+          type: boolean
+          default: false
+    AuthSetupRequest:
+      type: object
+      required: [auth_mode]
+      properties:
+        auth_mode:
+          type: string
+          enum: [none, media_server, local_sqlite, pin]
+        protect_local_media:
+          type: boolean
+          default: true
+        allow_remember_me:
+          type: boolean
+          default: true
+        admin_username:
+          type: string
+        admin_password:
+          type: string
+          format: password
+        pin:
+          type: string
+          format: password
+    CreateUserRequest:
+      type: object
+      required: [username, password]
+      properties:
+        username:
+          type: string
+        password:
+          type: string
+          format: password
+        role:
+          type: string
+          enum: [user, admin]
+          default: user
+    SettingsUpdateRequest:
+      type: object
+      properties:
+        media_server:
+          type: string
+          enum: ["", Emby, Jellyfin]
+        media_server_url:
+          type: string
+        media_server_key:
+          type: string
+          format: password
+        clear_media_server_key:
+          type: boolean
+        media_path_map:
+          type: string
+        default_hardware_profile:
+          type: string
+        enable_webxr:
+          type: boolean
+        tls_domain:
+          type: string
+        letsencrypt_email:
+          type: string
+    MediaServerTestRequest:
+      type: object
+      properties:
+        media_server:
+          type: string
+        media_server_url:
+          type: string
+        media_server_key:
+          type: string
+          format: password
+    FavoriteToggleRequest:
+      type: object
+      required: [item_id, item]
+      properties:
+        item_id:
+          type: string
+        item:
+          type: object
+          additionalProperties: true
+    PlaybackReportRequest:
+      type: object
+      required: [event, item_id]
+      properties:
+        event:
+          type: string
+          enum: [start, progress, stop]
+        item_id:
+          type: string
+        position_seconds:
+          type: number
+          default: 0
+        is_paused:
+          type: boolean
+          default: false
+        incognito:
+          type: boolean
+          default: false
+    ManualDnsStartRequest:
+      type: object
+      required: [domain, email]
+      properties:
+        domain:
+          type: string
+        email:
+          type: string
+        staging:
+          type: boolean
+          default: false
+
+paths:
+  /api/system/health:
+    get:
+      tags: [system]
+      summary: Liveness health probe
+      description: Always exempt from authentication and HTTPS-only checks.
+      responses:
+        "200":
+          description: Service healthy
+  /api/system/status:
+    get:
+      tags: [system]
+      summary: Redacted system status, TLS state, and media mount status
+      responses:
+        "200":
+          description: Current redacted settings and TLS info
+  /api/system/network:
+    get:
+      tags: [system]
+      summary: Active network interfaces and port diagnostics
+      security: [{ SessionCookie: [] }]
+      responses:
+        "200":
+          description: Network interface diagnostics
+        "401":
+          description: Authentication required
+  /api/system/network/test:
+    post:
+      tags: [system]
+      summary: Test Emby/Jellyfin reachability and API key validity
+      security: [{ SessionCookie: [] }]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MediaServerTestRequest"
+      responses:
+        "200":
+          description: Reachability and latency result
+  /api/system/settings:
+    post:
+      tags: [system]
+      summary: Persist runtime settings to /config/settings.json
+      security: [{ SessionCookie: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SettingsUpdateRequest"
+      responses:
+        "200":
+          description: Settings updated
+        "401":
+          description: Authentication required
+        "403":
+          description: Administrator privileges required
+  /api/system/standalone/download:
+    get:
+      tags: [system]
+      summary: Download self-contained offline file:// VRPossible-Standalone.html
+      responses:
+        "200":
+          description: HTML attachment
+          content:
+            text/html: {}
+
+  /api/auth/status:
+    get:
+      tags: [auth]
+      summary: Current authentication mode, login state, guest eligibility, and RESET_AUTH status
+      responses:
+        "200":
+          description: Auth status payload
+  /api/auth/login:
+    post:
+      tags: [auth]
+      summary: Authenticate via Media Server pass-through, Local SQLite, or PIN
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginRequest"
+      responses:
+        "200":
+          description: Authenticated (sets HttpOnly vrpossible_session cookie)
+        "401":
+          description: Invalid credentials or PIN
+        "429":
+          description: Per-IP rate limit exceeded (60s cooldown)
+  /api/auth/logout:
+    post:
+      tags: [auth]
+      summary: Revoke active session and clear cookie
+      responses:
+        "200":
+          description: Signed out
+  /api/auth/setup:
+    post:
+      tags: [auth]
+      summary: Configure auth mode (none, media_server, local_sqlite, pin) and options
+      security: [{ SessionCookie: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AuthSetupRequest"
+      responses:
+        "200":
+          description: Auth configuration saved
+  /api/auth/dismiss-warning:
+    post:
+      tags: [auth]
+      summary: Suppress the unprotected server warning modal
+      responses:
+        "200":
+          description: Warning dismissed
+  /api/auth/users:
+    get:
+      tags: [auth]
+      summary: List Local SQLite users (admin only)
+      security: [{ SessionCookie: [] }]
+      responses:
+        "200":
+          description: List of local users
+    post:
+      tags: [auth]
+      summary: Create a Local SQLite user (admin only)
+      security: [{ SessionCookie: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateUserRequest"
+      responses:
+        "200":
+          description: User created
+  /api/auth/users/{username}:
+    delete:
+      tags: [auth]
+      summary: Delete a Local SQLite user (admin only)
+      security: [{ SessionCookie: [] }]
+      parameters:
+        - name: username
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: User removed
+
+  /api/library/local/browse:
+    get:
+      tags: [library]
+      summary: Browse /media folders with .nfo, .bif, and subtitle enrichment
+      security: [{ SessionCookie: [] }]
+      parameters:
+        - name: path
+          in: query
+          schema: { type: string, default: "" }
+        - name: search
+          in: query
+          schema: { type: string, default: "" }
+      responses:
+        "200":
+          description: Folder listing and enriched media items
+  /api/library/local/stream/{token}:
+    get:
+      tags: [library]
+      summary: Async HTTP 206 Partial Content byte-range video stream
+      security: [{ SessionCookie: [] }]
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Full video stream
+        "206":
+          description: Byte-range partial content
+  /api/library/local/poster/{token}:
+    get:
+      tags: [library]
+      summary: Local artwork file
+      security: [{ SessionCookie: [] }]
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Image file
+  /api/library/local/subtitle/{token}:
+    get:
+      tags: [library]
+      summary: Local sidecar subtitle (auto-converts .srt to WebVTT)
+      security: [{ SessionCookie: [] }]
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: WebVTT subtitle track
+          content:
+            text/vtt: {}
+  /api/library/local/bif/{token}/meta:
+    get:
+      tags: [library]
+      summary: Binary .bif metadata (frame count and timestamps)
+      security: [{ SessionCookie: [] }]
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: BIF metadata JSON
+  /api/library/local/bif/{token}/poster:
+    get:
+      tags: [library]
+      summary: Fallback screencap poster extracted from a local .bif index
+      security: [{ SessionCookie: [] }]
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: JPEG poster image
+  /api/library/local/bif/{token}/frame/{index}:
+    get:
+      tags: [library]
+      summary: Single JPEG frame extracted from a local .bif index
+      security: [{ SessionCookie: [] }]
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema: { type: string }
+        - name: index
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: JPEG frame
+  /api/library/local/trickplay/{token}/meta:
+    get:
+      tags: [library]
+      summary: Local .trickplay sprite-sheet folder metadata (used on /media when no .bif exists)
+      security: [{ SessionCookie: [] }]
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Trickplay grid metadata JSON
+  /api/library/local/trickplay/{token}/tile/{tile_index}:
+    get:
+      tags: [library]
+      summary: Local .trickplay sprite-sheet JPEG tile
+      security: [{ SessionCookie: [] }]
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema: { type: string }
+        - name: tile_index
+          in: path
+          required: true
+          schema: { type: integer, minimum: 0 }
+      responses:
+        "200":
+          description: JPEG sprite tile sheet
+  /api/library/server/libraries:
+    get:
+      tags: [library]
+      summary: List Emby/Jellyfin media libraries
+      security: [{ SessionCookie: [] }]
+      responses:
+        "200":
+          description: Libraries list
+  /api/library/server/items:
+    get:
+      tags: [library]
+      summary: Paginated Emby/Jellyfin search with view pills (all, continue, recent), genre/studio filters, and sort
+      security: [{ SessionCookie: [] }]
+      parameters:
+        - name: parent_id
+          in: query
+          schema: { type: string }
+        - name: search
+          in: query
+          schema: { type: string }
+        - name: genre
+          in: query
+          schema: { type: string }
+        - name: studio
+          in: query
+          schema: { type: string }
+        - name: view
+          in: query
+          schema: { type: string, enum: [all, continue, recent], default: all }
+        - name: sort_by
+          in: query
+          schema: { type: string, default: DateCreated }
+        - name: sort_order
+          in: query
+          schema: { type: string, enum: [Ascending, Descending], default: Descending }
+        - name: start_index
+          in: query
+          schema: { type: integer, default: 0 }
+        - name: limit
+          in: query
+          schema: { type: integer, default: 48 }
+      responses:
+        "200":
+          description: Paginated media items
+  /api/library/server/filters:
+    get:
+      tags: [library]
+      summary: Genre and studio filter lists from Emby/Jellyfin
+      security: [{ SessionCookie: [] }]
+      parameters:
+        - name: parent_id
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: Genres and studios lists
+  /api/library/server/image/{item_id}:
+    get:
+      tags: [library]
+      summary: Primary poster image proxy from Emby/Jellyfin
+      security: [{ SessionCookie: [] }]
+      parameters:
+        - name: item_id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: maxWidth
+          in: query
+          schema: { type: integer, default: 480, minimum: 64, maximum: 1920 }
+      responses:
+        "200":
+          description: Poster image
+  /api/library/server/chapter-image/{item_id}/{chapter_index}:
+    get:
+      tags: [library]
+      summary: Chapter screencap proxy from Emby/Jellyfin
+      security: [{ SessionCookie: [] }]
+      parameters:
+        - name: item_id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: chapter_index
+          in: path
+          required: true
+          schema: { type: integer, minimum: 0 }
+        - name: maxWidth
+          in: query
+          schema: { type: integer, default: 320, minimum: 64, maximum: 1280 }
+      responses:
+        "200":
+          description: Chapter screencap image
+  /api/library/server/trickplay/{item_id}/{width}/{tile_index}:
+    get:
+      tags: [library]
+      summary: Proxy Jellyfin Trickplay sprite-sheet JPEG tile (/Videos/{itemId}/Trickplay/{width}/{index}.jpg)
+      security: [{ SessionCookie: [] }]
+      parameters:
+        - name: item_id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: width
+          in: path
+          required: true
+          schema: { type: integer, minimum: 64, maximum: 4096 }
+        - name: tile_index
+          in: path
+          required: true
+          schema: { type: integer, minimum: 0 }
+        - name: media_source_id
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: JPEG sprite tile sheet
+  /api/library/server/bif/{item_id}/meta:
+    get:
+      tags: [library]
+      summary: Remote Emby/Jellyfin .bif trickplay metadata
+      security: [{ SessionCookie: [] }]
+      parameters:
+        - name: item_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: BIF metadata JSON
+  /api/library/server/bif/{item_id}/frame/{index}:
+    get:
+      tags: [library]
+      summary: Single JPEG frame from remote Emby/Jellyfin .bif index
+      security: [{ SessionCookie: [] }]
+      parameters:
+        - name: item_id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: index
+          in: path
+          required: true
+          schema: { type: integer, minimum: 0 }
+      responses:
+        "200":
+          description: JPEG frame
+  /api/library/server/stream/{item_id}:
+    get:
+      tags: [library]
+      summary: Direct static byte-range proxy stream from Emby/Jellyfin
+      security: [{ SessionCookie: [] }]
+      parameters:
+        - name: item_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "206":
+          description: Proxied video byte-range stream
+  /api/library/server/subtitle/{item_id}/{media_source_id}/{stream_index}:
+    get:
+      tags: [library]
+      summary: Proxy WebVTT subtitle track from Emby/Jellyfin
+      security: [{ SessionCookie: [] }]
+      parameters:
+        - name: item_id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: media_source_id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: stream_index
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: WebVTT subtitle track
+  /api/library/server/playback:
+    post:
+      tags: [library]
+      summary: Report playback start/progress/stop to Emby/Jellyfin (no-op in Incognito Mode)
+      security: [{ SessionCookie: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PlaybackReportRequest"
+      responses:
+        "200":
+          description: Playback report status
+  /api/library/favorites:
+    get:
+      tags: [library]
+      summary: List VRPossible server-side SQLite Favorites (independent of Emby/Jellyfin)
+      security: [{ SessionCookie: [] }]
+      responses:
+        "200":
+          description: Saved favorites list
+    post:
+      tags: [library]
+      summary: Save an item to VRPossible server-side SQLite Favorites
+      security: [{ SessionCookie: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FavoriteToggleRequest"
+      responses:
+        "200":
+          description: Favorite saved
+  /api/library/favorites/{item_id}:
+    delete:
+      tags: [library]
+      summary: Remove an item from VRPossible server-side SQLite Favorites
+      security: [{ SessionCookie: [] }]
+      parameters:
+        - name: item_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Favorite removed
+
+  /api/wizard/status:
+    get:
+      tags: [wizard]
+      summary: TLS status and detected host IPs
+      security: [{ SessionCookie: [] }]
+      responses:
+        "200":
+          description: TLS wizard state
+  /api/wizard/ca.crt:
+    get:
+      tags: [wizard]
+      summary: Download persistent Local Root CA certificate
+      security: [{ SessionCookie: [] }]
+      responses:
+        "200":
+          description: X.509 PEM certificate
+  /api/wizard/tls/digitalocean:
+    post:
+      tags: [wizard]
+      summary: Provision Let's Encrypt ECDSA P-384 cert via DigitalOcean DNS-01
+      security: [{ SessionCookie: [] }]
+      responses:
+        "200":
+          description: Provisioning result
+  /api/wizard/tls/letsencrypt-http:
+    post:
+      tags: [wizard]
+      summary: Provision Let's Encrypt cert via ephemeral certbot --standalone HTTP-01
+      security: [{ SessionCookie: [] }]
+      responses:
+        "200":
+          description: Provisioning result
+  /api/wizard/tls/letsencrypt-dns/start:
+    post:
+      tags: [wizard]
+      summary: Start interactive Let's Encrypt manual DNS-01 challenge
+      security: [{ SessionCookie: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ManualDnsStartRequest"
+      responses:
+        "200":
+          description: Challenge TXT record name and value
+  /api/wizard/tls/letsencrypt-dns/verify:
+    post:
+      tags: [wizard]
+      summary: Verify manual DNS-01 TXT record and complete Let's Encrypt issuance
+      security: [{ SessionCookie: [] }]
+      responses:
+        "200":
+          description: Provisioning result
+  /api/wizard/tls/letsencrypt-dns/cancel:
+    post:
+      tags: [wizard]
+      summary: Cancel an in-progress manual DNS-01 challenge
+      security: [{ SessionCookie: [] }]
+      responses:
+        "200":
+          description: Challenge cancelled
+  /api/wizard/tls/custom:
+    post:
+      tags: [wizard]
+      summary: Validate and install custom PEM certificate and key
+      security: [{ SessionCookie: [] }]
+      responses:
+        "200":
+          description: Certificate installed
+  /api/wizard/tls/local-ca:
+    post:
+      tags: [wizard]
+      summary: Enable offline Local Root CA
+      security: [{ SessionCookie: [] }]
+      responses:
+        "200":
+          description: Local Root CA enabled
+  /api/wizard/complete:
+    post:
+      tags: [wizard]
+      summary: Complete onboarding wizard and save media server settings
+      security: [{ SessionCookie: [] }]
+      responses:
+        "200":
+          description: Onboarding saved
+
+  /.well-known/security.txt:
+    get:
+      tags: [legal]
+      summary: RFC 9116 vulnerability disclosure metadata
+      responses:
+        "200":
+          description: Plain-text security.txt
+  /privacy:
+    get:
+      tags: [legal]
+      summary: Self-hosted Privacy Policy
+      responses:
+        "200":
+          description: HTML page
+  /terms:
+    get:
+      tags: [legal]
+      summary: Self-hosted Terms of Service
+      responses:
+        "200":
+          description: HTML page
+  /cookie:
+    get:
+      tags: [legal]
+      summary: Self-hosted Cookie Policy
+      responses:
+        "200":
+          description: HTML page
+  /retention:
+    get:
+      tags: [legal]
+      summary: Self-hosted Data Retention Schedule
+      responses:
+        "200":
+          description: HTML page
+  /security:
+    get:
+      tags: [legal]
+      summary: Self-hosted Security Policy
+      responses:
+        "200":
+          description: HTML page
+  /accessibility:
+    get:
+      tags: [legal]
+      summary: Self-hosted WCAG 2.1 AA Accessibility Statement
+      responses:
+        "200":
+          description: HTML page

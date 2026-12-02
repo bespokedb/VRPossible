@@ -1,0 +1,33 @@
+site_name: VRPossible
+site_description: Universal browser VR video player for Unraid, TrueNAS SCALE, and ZimaOS
+site_url: https://vrpossible.readthedocs.io
+repo_url: https://github.com/bespokedb/VRPossible
+repo_name: bespokedb/VRPossible
+
+theme:
+  name: material
+  palette:
+    scheme: slate
+    primary: amber
+    accent: amber
+  features:
+    - navigation.sections
+    - navigation.top
+    - content.code.copy
+    - search.suggest
+
+plugins:
+  - search
+  - mkdocstrings:
+      handlers:
+        python:
+          options:
+            docstring_style: google
+            show_source: true
+
+nav:
+  - Overview: index.md
+  - Deployment: deployment.md
+  - Configuration & TLS: configuration.md
+  - VR Player & Sidecars: player.md
+  - API & Code Reference: api.md

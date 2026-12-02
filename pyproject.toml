@@ -1,0 +1,9 @@
+[tool.ruff]
+target-version = "py312"
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "W", "PLW"]
+ignore = [
+    "E501",  # Long HTML/XML/message strings
+]
