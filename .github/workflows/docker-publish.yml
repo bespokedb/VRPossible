@@ -12,7 +12,7 @@ on:
         required: true
         type: string
       update_latest:
-        description: "Also move the :latest multi-arch tag to this release"
+        description: "Also move floating :latest, :amd64, and :arm64 tags to this release"
         required: false
         default: true
         type: boolean
@@ -47,8 +47,16 @@ jobs:
             echo "::error::Invalid version '$VERSION'. Expected v1.x (default) or v1.x.x (minor)."
             exit 1
           fi
+          AMD64_TAGS="${IMAGE_NAME}:${VERSION}-amd64"
+          ARM64_TAGS="${IMAGE_NAME}:${VERSION}-arm64"
+          if [ "${UPDATE_LATEST}" = "true" ]; then
+            AMD64_TAGS="${AMD64_TAGS},${IMAGE_NAME}:amd64"
+            ARM64_TAGS="${ARM64_TAGS},${IMAGE_NAME}:arm64"
+          fi
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "update_latest=${UPDATE_LATEST}" >> "$GITHUB_OUTPUT"
+          echo "amd64_tags=${AMD64_TAGS}" >> "$GITHUB_OUTPUT"
+          echo "arm64_tags=${ARM64_TAGS}" >> "$GITHUB_OUTPUT"
           echo "Resolved release version: ${VERSION} (update_latest=${UPDATE_LATEST})"
 
       - name: Set up QEMU
@@ -72,7 +80,7 @@ jobs:
           tags: |
             type=raw,value=${{ steps.ver.outputs.version }}
 
-      - name: Build and push linux/amd64 (${{ steps.ver.outputs.version }}-amd64)
+      - name: Build and push linux/amd64 (${{ steps.ver.outputs.version }}-amd64 + floating amd64)
         id: build-amd64
         uses: docker/build-push-action@v7
         with:
@@ -81,12 +89,12 @@ jobs:
           push: true
           provenance: false
           sbom: false
-          tags: ${{ env.IMAGE_NAME }}:${{ steps.ver.outputs.version }}-amd64
+          tags: ${{ steps.ver.outputs.amd64_tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=amd64
           cache-to: type=gha,mode=max,scope=amd64
 
-      - name: Build and push linux/arm64 (${{ steps.ver.outputs.version }}-arm64)
+      - name: Build and push linux/arm64 (${{ steps.ver.outputs.version }}-arm64 + floating arm64)
         id: build-arm64
         uses: docker/build-push-action@v7
         with:
@@ -95,12 +103,12 @@ jobs:
           push: true
           provenance: false
           sbom: false
-          tags: ${{ env.IMAGE_NAME }}:${{ steps.ver.outputs.version }}-arm64
+          tags: ${{ steps.ver.outputs.arm64_tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=arm64
           cache-to: type=gha,mode=max,scope=arm64
 
-      - name: Create multi-arch manifest index (${{ steps.ver.outputs.version }} + latest)
+      - name: Create multi-arch manifest index (${{ steps.ver.outputs.version }} + floating latest)
         env:
           VERSION: ${{ steps.ver.outputs.version }}
           UPDATE_LATEST: ${{ steps.ver.outputs.update_latest }}

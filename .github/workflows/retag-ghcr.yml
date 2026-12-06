@@ -16,7 +16,7 @@ on:
         required: true
         type: string
       update_latest:
-        description: "Also point :latest multi-arch manifest to these digests"
+        description: "Also point floating :latest, :amd64, and :arm64 tags to these digests"
         required: false
         default: false
         type: boolean
@@ -43,7 +43,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Retro-tag amd64, arm64, and multi-arch manifests (no rebuild)
+      - name: Tag amd64 and arm64 digests directly (no wrapper index) and update multi-arch manifest
         env:
           VERSION: ${{ inputs.version }}
           AMD64_DIGEST: ${{ inputs.amd64_digest }}
@@ -54,8 +54,19 @@ jobs:
             echo "::error::Invalid version '$VERSION'. Expected v1.x or v1.x.x."
             exit 1
           fi
-          docker buildx imagetools create -t "${IMAGE_NAME}:${VERSION}-amd64" "${IMAGE_NAME}@${AMD64_DIGEST}"
-          docker buildx imagetools create -t "${IMAGE_NAME}:${VERSION}-arm64" "${IMAGE_NAME}@${ARM64_DIGEST}"
+
+          # Attach versioned arch tags directly onto the exact underlying child digests (zero duplicate/wrapper digests)
+          docker run --rm -v "$HOME/.docker:/root/.docker:ro" gcr.io/go-containerregistry/crane \
+            tag "${IMAGE_NAME}@${AMD64_DIGEST}" "${VERSION}-amd64"
+          docker run --rm -v "$HOME/.docker:/root/.docker:ro" gcr.io/go-containerregistry/crane \
+            tag "${IMAGE_NAME}@${ARM64_DIGEST}" "${VERSION}-arm64"
+
+          if [ "${UPDATE_LATEST}" = "true" ]; then
+            docker run --rm -v "$HOME/.docker:/root/.docker:ro" gcr.io/go-containerregistry/crane \
+              tag "${IMAGE_NAME}@${AMD64_DIGEST}" "amd64"
+            docker run --rm -v "$HOME/.docker:/root/.docker:ro" gcr.io/go-containerregistry/crane \
+              tag "${IMAGE_NAME}@${ARM64_DIGEST}" "arm64"
+          fi
 
           MULTI_ARGS=(-t "${IMAGE_NAME}:${VERSION}")
           if [ "${UPDATE_LATEST}" = "true" ]; then
