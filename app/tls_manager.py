@@ -23,7 +23,7 @@ from typing import Any
 import httpx
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
 from app.config import Settings, save_settings
@@ -31,35 +31,26 @@ from app.network import get_non_loopback_ipv4s
 
 HSTS_HEADER_VALUE = "max-age=63072000; includeSubDomains; preload"
 
-# SSL Labs A+ (100/100/90/90) TLS 1.2 cipher suite: ECDHE forward secrecy + AEAD only.
-# TLS 1.3 suites (TLS_AES_256_GCM_SHA384, TLS_CHACHA20_POLY1305_SHA256, TLS_AES_128_GCM_SHA256)
-# are enabled by OpenSSL alongside this TLS 1.2 list.
-HARDENED_TLS12_CIPHERS = (
-    "ECDHE-ECDSA-AES256-GCM-SHA384:"
-    "ECDHE-RSA-AES256-GCM-SHA384:"
-    "ECDHE-ECDSA-CHACHA20-POLY1305:"
-    "ECDHE-RSA-CHACHA20-POLY1305:"
-    "ECDHE-ECDSA-AES128-GCM-SHA256:"
-    "ECDHE-RSA-AES128-GCM-SHA256"
-)
+# Strict TLS 1.3-only curve: NIST P-384 (secp384r1) — P-256 (secp256r1) and TLS 1.2 are disabled.
+# TLS 1.3 negotiates ephemeral ECDHE + AEAD suites only (TLS_AES_256_GCM_SHA384 / TLS_CHACHA20_POLY1305_SHA256).
+HARDENED_ECDH_CURVE = "secp384r1"
+
+# Let's Encrypt DNS-01 providers that authenticate via an API key and support unattended auto-renewal.
+API_KEY_DNS_PROVIDERS = frozenset({"digitalocean"})
 
 
 def build_hardened_ssl_context(cert_path: Path, key_path: Path) -> ssl.SSLContext:
-    """Build a server SSLContext hardened for SSL Labs A+ (100/100/90/90)."""
+    """Build a strict TLS 1.3-only SSLContext (ECDSA/ECDHE secp384r1 + AEAD; no TLS 1.2, no P-256)."""
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
-    ctx.maximum_version = ssl.TLSVersion.MAXIMUM_SUPPORTED
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_3
+    ctx.maximum_version = ssl.TLSVersion.TLSv1_3
     ctx.options |= (
         ssl.OP_NO_COMPRESSION
         | ssl.OP_CIPHER_SERVER_PREFERENCE
         | ssl.OP_SINGLE_ECDH_USE
         | getattr(ssl, "OP_NO_RENEGOTIATION", 0)
     )
-    ctx.set_ciphers(HARDENED_TLS12_CIPHERS)
-    try:
-        ctx.set_ecdh_curve("secp384r1")
-    except (AttributeError, ssl.SSLError, ValueError):
-        pass
+    ctx.set_ecdh_curve(HARDENED_ECDH_CURVE)
     ctx.load_cert_chain(certfile=str(cert_path), keyfile=str(key_path))
     return ctx
 
@@ -192,7 +183,7 @@ class TLSManager:
         now = datetime.datetime.now(datetime.UTC)
 
         if force_regenerate or not (ca_cert_path.is_file() and ca_key_path.is_file()):
-            ca_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+            ca_key = ec.generate_private_key(ec.SECP384R1())
             ca_name = x509.Name(
                 [
                     x509.NameAttribute(NameOID.ORGANIZATION_NAME, "VRPossible"),
@@ -222,12 +213,12 @@ class TLSManager:
                     ),
                     critical=True,
                 )
-                .sign(ca_key, hashes.SHA256())
+                .sign(ca_key, hashes.SHA384())
             )
             ca_key_path.write_bytes(
                 ca_key.private_bytes(
                     encoding=serialization.Encoding.PEM,
-                    format=serialization.PrivateFormat.TraditionalOpenSSL,
+                    format=serialization.PrivateFormat.PKCS8,
                     encryption_algorithm=serialization.NoEncryption(),
                 )
             )
@@ -238,7 +229,7 @@ class TLSManager:
             ca_cert = x509.load_pem_x509_certificate(ca_cert_path.read_bytes())
 
         if force_regenerate or not (srv_cert_path.is_file() and srv_key_path.is_file()):
-            srv_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+            srv_key = ec.generate_private_key(ec.SECP384R1())
             hostname = socket.gethostname() or "vrpossible"
             cn = self.settings.tls_domain or f"{hostname}.local"
 
@@ -277,12 +268,12 @@ class TLSManager:
                     x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]),
                     critical=False,
                 )
-                .sign(ca_key, hashes.SHA256())
+                .sign(ca_key, hashes.SHA384())
             )
             srv_key_path.write_bytes(
                 srv_key.private_bytes(
                     encoding=serialization.Encoding.PEM,
-                    format=serialization.PrivateFormat.TraditionalOpenSSL,
+                    format=serialization.PrivateFormat.PKCS8,
                     encryption_algorithm=serialization.NoEncryption(),
                 )
             )
@@ -357,6 +348,7 @@ class TLSManager:
         do_token: str,
         propagation_seconds: int = 30,
         staging: bool = False,
+        auto_renew: bool = True,
     ) -> dict[str, Any]:
         self._ensure_dirs()
         certbot = shutil.which("certbot")
@@ -409,6 +401,7 @@ class TLSManager:
                     "letsencrypt_email": email.strip(),
                     "do_api_token": do_token.strip(),
                     "letsencrypt_staging": staging,
+                    "letsencrypt_auto_renew": auto_renew,
                     "wizard_completed": True,
                 },
             )
@@ -640,8 +633,10 @@ class TLSManager:
         return {"ok": True, "mode": "custom", "restart_required": True}
 
     def renew_if_applicable_sync(self) -> dict[str, Any]:
-        """Auto-renew Let's Encrypt certs ONLY when Let's Encrypt is active (zero net contact otherwise)."""
-        if self.settings.tls_mode not in {"digitalocean", "letsencrypt_http"}:
+        """Auto-renew Let's Encrypt certs ONLY when auto-renew is enabled and an auto-renewable mode is active."""
+        if not self.settings.letsencrypt_auto_renew:
+            return {"skipped": True, "reason": "Auto-renew is disabled"}
+        if self.settings.tls_mode not in (API_KEY_DNS_PROVIDERS | {"letsencrypt_http"}):
             return {"skipped": True, "reason": "Not using auto-renewable Let's Encrypt mode"}
         certbot = shutil.which("certbot")
         if not certbot or not (self.le_dir / "live").is_dir():

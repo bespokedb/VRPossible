@@ -27,7 +27,7 @@ Security updates are provided for the latest release and the `main` branch publi
 ## 🛡️ Security Architecture & Hardening
 
 ### Transport & Network Hardening
-- **SSL Labs A+ TLS 1.2 / 1.3 (100/100/90/90)**: Hardened `SSLContext` enforces TLS 1.2+ only (TLS 1.0, TLS 1.1, and SSLv3 disabled), ECDHE forward-secrecy + AEAD ciphers only (`AES-256-GCM`, `ChaCha20-Poly1305`, `AES-128-GCM`; zero CBC, static RSA, DHE, SHA-1, or 3DES), `secp384r1` / OpenSSL 3 safe curves, `OP_NO_COMPRESSION`, `OP_CIPHER_SERVER_PREFERENCE`, `OP_SINGLE_ECDH_USE`, and `OP_NO_RENEGOTIATION`. Let's Encrypt provisioning defaults to ECDSA P-384 (`secp384r1`).
+- **Strict TLS 1.3 Only (SSL Labs A+)**: Hardened `SSLContext` enforces TLS 1.3 exclusively (`minimum_version = maximum_version = TLSv1_3`; TLS 1.2, TLS 1.1, TLS 1.0, and SSLv3 disabled), ECDHE P-384 (`secp384r1` only — P-256/`secp256r1` disabled), AEAD ciphers only (`TLS_AES_256_GCM_SHA384`, `TLS_CHACHA20_POLY1305_SHA256`; zero CBC, static RSA, DHE, SHA-1, or 3DES), `OP_NO_COMPRESSION`, `OP_CIPHER_SERVER_PREFERENCE`, `OP_SINGLE_ECDH_USE`, and `OP_NO_RENEGOTIATION`. Both Local Root CA and Let's Encrypt provisioning generate ECDSA P-384 (`secp384r1`, SHA-384) private keys and CSRs.
 - **Port 80 100% Off by Default**: Internal HTTP port `80` is not bound at all (not even for redirects) unless `TRAEFIK_ENABLED=true` or `TLS_MODE=traefik` is explicitly configured. Let's Encrypt HTTP-01 binds port `80` ephemerally via `certbot --standalone` only for the seconds of the ACME handshake and closes it immediately upon completion.
 - **HSTS Preload**: Every HTTPS and Traefik-terminated HTTPS response emits `Strict-Transport-Security: max-age=63072000; includeSubDomains; preload`.
 

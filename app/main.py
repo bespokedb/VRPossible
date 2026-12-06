@@ -7,6 +7,7 @@ import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Any
 
 import uvicorn
 from fastapi import FastAPI, Request
@@ -19,7 +20,8 @@ from app.routers import auth, legal, library, system, wizard
 from app.services.auth_manager import SESSION_COOKIE_NAME, AuthManager
 from app.services.media_server import MediaServerClient
 from app.tls_manager import (
-    HARDENED_TLS12_CIPHERS,
+    API_KEY_DNS_PROVIDERS,
+    HARDENED_ECDH_CURVE,
     HSTS_HEADER_VALUE,
     TLSManager,
     build_hardened_ssl_context,
@@ -58,15 +60,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         async def _renewal_loop() -> None:
             while True:
                 await asyncio.sleep(12 * 3600)
-                if cfg.tls_mode in {"digitalocean", "letsencrypt_http"}:
+                if cfg.letsencrypt_auto_renew and cfg.tls_mode in (API_KEY_DNS_PROVIDERS | {"letsencrypt_http"}):
                     try:
                         res = await asyncio.to_thread(tls_mgr.renew_if_applicable_sync)
                         logger.info("Periodic certificate renewal check: %s", res)
+                        if res.get("ok") and getattr(app.state, "reload_tls", None):
+                            reload_info = app.state.reload_tls()
+                            logger.info("Hot-reloaded TLS certificate after renewal: %s", reload_info)
                     except Exception as exc:
                         logger.warning("Certificate renewal check error: %s", exc)
 
-        if cfg.tls_mode in {"digitalocean", "letsencrypt_http"}:
-            renew_task = asyncio.create_task(_renewal_loop())
+        renew_task = asyncio.create_task(_renewal_loop())
 
         yield
 
@@ -185,12 +189,44 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
 
 class HardenedUvicornConfig(uvicorn.Config):
-    """Uvicorn Config that replaces the default SSLContext with an SSL Labs A+ hardened context."""
+    """Uvicorn Config with SSL Labs A+ hardened SSLContext and live zero-downtime cert hot-reload."""
 
     def load(self) -> None:
         super().load()
         if self.ssl_certfile and self.ssl_keyfile:
-            self.ssl = build_hardened_ssl_context(Path(self.ssl_certfile), Path(self.ssl_keyfile))
+            initial_ctx = build_hardened_ssl_context(Path(self.ssl_certfile), Path(self.ssl_keyfile))
+            active_holder: dict[str, Any] = {"ctx": initial_ctx}
+
+            # Build a root listener context whose SNI callback delegates every new TLS handshake
+            # (both SNI hostnames and raw-IP connections) to the latest hardened SSLContext.
+            root_ctx = build_hardened_ssl_context(Path(self.ssl_certfile), Path(self.ssl_keyfile))
+
+            def _sni_callback(ssl_socket: Any, _server_name: str | None, _orig_ctx: Any) -> None:
+                ssl_socket.context = active_holder["ctx"]
+
+            root_ctx.sni_callback = _sni_callback
+            self.ssl = root_ctx
+
+            if hasattr(self.app, "state"):
+                def _reload_tls() -> dict[str, Any]:
+                    tls_mgr: TLSManager = self.app.state.tls_manager
+                    active = tls_mgr.get_active_cert()
+                    active_holder["ctx"] = build_hardened_ssl_context(active.cert_path, active.key_path)
+                    logger.info(
+                        "Live TLS certificate hot-reloaded (mode=%s, subject=%s, issuer=%s)",
+                        active.mode,
+                        active.subject,
+                        active.issuer,
+                    )
+                    return {
+                        "reloaded": True,
+                        "mode": active.mode,
+                        "subject": active.subject,
+                        "issuer": active.issuer,
+                        "domain": active.domain,
+                    }
+
+                self.app.state.reload_tls = _reload_tls
 
 
 async def _serve_dual(settings: Settings) -> None:
@@ -200,23 +236,23 @@ async def _serve_dual(settings: Settings) -> None:
 
     servers: list[uvicorn.Server] = []
 
-    # 1. Primary HTTPS Listener (hardened TLS 1.2/1.3, ECDHE + AEAD, safe curves, HSTS)
+    # 1. Primary HTTPS Listener (strict TLS 1.3 only, ECDHE secp384r1 + AEAD, HSTS)
     https_config = HardenedUvicornConfig(
         app=app,
         host="0.0.0.0",
         port=settings.frontend_https_port,
         ssl_certfile=str(active_cert.cert_path),
         ssl_keyfile=str(active_cert.key_path),
-        ssl_ciphers=HARDENED_TLS12_CIPHERS,
         proxy_headers=True,
         forwarded_allow_ips="*",
         log_level="info",
     )
     servers.append(uvicorn.Server(https_config))
     logger.info(
-        "VRPossible HTTPS listener ready on https://0.0.0.0:%s (TLS mode: %s, TLS 1.2/1.3 ECDHE+AEAD, HSTS enabled)",
+        "VRPossible HTTPS listener ready on https://0.0.0.0:%s (TLS mode: %s, TLS 1.3 only, ECDHE %s + AEAD, HSTS enabled)",
         settings.frontend_https_port,
         active_cert.mode,
+        HARDENED_ECDH_CURVE,
     )
 
     # 2. Internal HTTP Port 80 Listener - ONLY bound when Traefik proxy mode is enabled.

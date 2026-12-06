@@ -148,9 +148,14 @@ export class LibraryUI {
     this.openBtn.addEventListener("click", () => this.open());
     this.closeBtn.addEventListener("click", () => this.close());
 
-    // Tap dimmed area outside sheet closes smoothly
+    // Tap dimmed area outside sheet closes smoothly (use composedPath + explicit backdrop check
+    // so buttons that synchronously re-render/remove themselves like folder rows never close the drawer)
     this.drawer.addEventListener("click", (e) => {
-      if (!this.sheet.contains(e.target)) {
+      const path = typeof e.composedPath === "function" ? e.composedPath() : [];
+      if (path.includes(this.sheet) || this.sheet.contains(e.target)) {
+        return;
+      }
+      if (e.target === this.drawer || e.target === this.scroller) {
         this.close();
       }
     });

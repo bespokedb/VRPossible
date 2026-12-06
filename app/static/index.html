@@ -488,7 +488,7 @@
         <legend>Step 1: HTTPS Certificate Provisioning</legend>
         <div class="radio-cards">
           <label class="radio-card">
-            <input type="radio" name="wizTlsMode" value="digitalocean" checked />
+            <input type="radio" name="wizTlsMode" value="digitalocean" data-supports-api-key="true" checked />
             <span><strong>Let's Encrypt + DigitalOcean API</strong><small>Automatic DNS-01 cert issuance &amp; renewal (works on private LAN IPs)</small></span>
           </label>
           <label class="radio-card">
@@ -522,7 +522,7 @@
             </label>
             <label class="field field-full">
               <span>DigitalOcean API Token</span>
-              <input type="password" id="wizDoToken" placeholder="dop_v1_..." autocomplete="off" />
+              <input type="password" id="wizDoToken" placeholder="dop_v1_..." autocomplete="new-password" data-1p-ignore="true" />
             </label>
           </div>
           <label class="check-row">
@@ -606,6 +606,12 @@
             <button type="button" class="browse-btn" id="wizUseLocalCaBtn">Use Local Root CA</button>
           </div>
         </div>
+
+        <!-- Shared Auto-Renew Option (shown & pre-checked for any API-key Let's Encrypt provider) -->
+        <label class="check-row" id="wizAutoRenewRow">
+          <input type="checkbox" id="wizAutoRenew" checked />
+          <span>Auto-renew Let's Encrypt certificate before expiry (API-key DNS providers)</span>
+        </label>
 
         <div class="status-output hidden" id="wizardTlsStatus"></div>
       </fieldset>

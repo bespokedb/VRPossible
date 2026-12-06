@@ -102,7 +102,7 @@ LEGAL_PAGES: dict[str, dict[str, str]] = {
 
       <h2>Transport &amp; Container Security</h2>
       <ul>
-        <li><strong>Hardened TLS 1.2 / 1.3 (SSL Labs A+):</strong> Enforces TLS 1.2+ with ECDHE forward-secrecy and AEAD ciphers only (AES-GCM &amp; ChaCha20-Poly1305) and <code>Strict-Transport-Security</code> (HSTS) headers on all HTTPS responses.</li>
+        <li><strong>Hardened TLS 1.3 Only (SSL Labs A+):</strong> Enforces TLS 1.3 exclusively (TLS 1.2 and older disabled) with ECDHE P-384 (<code>secp384r1</code>, P-256 disabled) forward secrecy, AEAD ciphers only (<code>TLS_AES_256_GCM_SHA384</code> &amp; <code>TLS_CHACHA20_POLY1305_SHA256</code>), ECDSA P-384 keys/CSRs, and <code>Strict-Transport-Security</code> (HSTS) headers on all HTTPS responses.</li>
         <li><strong>Port 80 Disabled by Default:</strong> Internal HTTP port 80 is 100% closed unless Traefik proxy mode is explicitly enabled (Let&rsquo;s Encrypt HTTP-01 binds port 80 ephemerally via <code>certbot --standalone</code> only during issuance and closes it immediately afterward).</li>
         <li><strong>Supply-Chain Verification:</strong> Zero Node.js / zero <code>npm</code> packages. All 4 vendored frontend assets are SHA-256 checksum verified during Docker build.</li>
         <li><strong>Secret Protection:</strong> Media server API keys and DigitalOcean tokens are stored with <code>0600</code> file permissions in <code>/config/settings.json</code> and redacted from all browser API responses.</li>

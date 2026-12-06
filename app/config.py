@@ -64,6 +64,7 @@ class Settings:
     letsencrypt_email: str = ""
     do_api_token: str = ""
     letsencrypt_staging: bool = False
+    letsencrypt_auto_renew: bool = True
 
     # Wizard & UI defaults
     wizard_completed: bool = False
@@ -162,6 +163,7 @@ ENV_FIELD_MAP: dict[str, tuple[str, str]] = {
     "letsencrypt_email": ("LETSENCRYPT_EMAIL", "str"),
     "do_api_token": ("DO_API_TOKEN", "str"),
     "letsencrypt_staging": ("LETSENCRYPT_STAGING", "bool"),
+    "letsencrypt_auto_renew": ("LETSENCRYPT_AUTO_RENEW", "bool"),
     "default_hardware_profile": ("DEFAULT_HARDWARE_PROFILE", "str"),
     "enable_webxr": ("ENABLE_WEBXR", "bool"),
 }
@@ -176,6 +178,7 @@ PERSISTABLE_FIELDS = {
     "letsencrypt_email",
     "do_api_token",
     "letsencrypt_staging",
+    "letsencrypt_auto_renew",
     "wizard_completed",
     "default_hardware_profile",
     "enable_webxr",

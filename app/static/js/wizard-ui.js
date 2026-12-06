@@ -11,9 +11,52 @@ export class WizardUI {
     this.settingsDialog = document.getElementById("settingsDialog");
     this.tlsStatusBox = document.getElementById("wizardTlsStatus");
     this.dnsChallengeBox = document.getElementById("dnsChallengeBox");
+    this.autoRenewRow = document.getElementById("wizAutoRenewRow");
+    this.autoRenewCheckbox = document.getElementById("wizAutoRenew");
+    this.lastTlsStatus = null;
 
     this._bindWizardEvents();
     this._bindSettingsEvents();
+    this._syncAutoRenewRow();
+  }
+
+  _syncAutoRenewRow() {
+    if (!this.autoRenewRow) return;
+    const selected = document.querySelector('input[name="wizTlsMode"]:checked');
+    const supportsApiKey = selected?.dataset?.supportsApiKey === "true";
+    this.autoRenewRow.classList.toggle("hidden", !supportsApiKey);
+  }
+
+  _syncProvisionButtonLabels(tls = this.lastTlsStatus) {
+    this.lastTlsStatus = tls || this.lastTlsStatus;
+    const mode = tls?.active_mode || "";
+    const hasIssuedCert = Boolean(tls && !tls.is_self_signed && mode && mode !== "local_ca" && mode !== "traefik");
+    const isCustom = mode === "custom";
+
+    const doBtn = document.getElementById("wizProvisionDoBtn");
+    if (doBtn) {
+      doBtn.textContent = hasIssuedCert
+        ? "Re-Provision DigitalOcean Let's Encrypt Cert"
+        : "Provision DigitalOcean Let's Encrypt Cert";
+    }
+    const dnsBtn = document.getElementById("wizStartDnsBtn");
+    if (dnsBtn) {
+      dnsBtn.textContent = hasIssuedCert
+        ? "Re-Provision via DNS-01 TXT Challenge"
+        : "Generate DNS-01 TXT Challenge";
+    }
+    const httpBtn = document.getElementById("wizProvisionHttpBtn");
+    if (httpBtn) {
+      httpBtn.textContent = hasIssuedCert
+        ? "Re-Provision Standard HTTP-01 Cert"
+        : "Issue Standard HTTP-01 Cert";
+    }
+    const customBtn = document.getElementById("wizSaveCustomCertBtn");
+    if (customBtn) {
+      customBtn.textContent = isCustom
+        ? "Re-Provision / Replace Custom Cert"
+        : "Validate & Save Custom Cert";
+    }
   }
 
   _showWizardMsg(text, isOk = true) {
@@ -29,11 +72,13 @@ export class WizardUI {
         document.querySelectorAll(".tls-panel").forEach((panel) => {
           panel.classList.toggle("hidden", panel.id !== `tlsPanel_${mode}`);
         });
+        this._syncAutoRenewRow();
       });
     });
 
     // 1. DigitalOcean Auto Let's Encrypt DNS-01
     document.getElementById("wizProvisionDoBtn").addEventListener("click", async () => {
+      const btn = document.getElementById("wizProvisionDoBtn");
       const domain = document.getElementById("wizDoDomain").value.trim();
       const email = document.getElementById("wizDoEmail").value.trim();
       const doToken = document.getElementById("wizDoToken").value.trim();
@@ -45,7 +90,11 @@ export class WizardUI {
         this._showWizardMsg("Domain, Let's Encrypt email, and DigitalOcean API token are required.", false);
         return;
       }
+
+      const startedAt = performance.now();
       this._showWizardMsg("Provisioning certificate via DigitalOcean DNS-01 (takes ~35s)...", true);
+      btn.disabled = true;
+
       try {
         const resp = await fetch("/api/wizard/tls/digitalocean", {
           method: "POST",
@@ -57,19 +106,65 @@ export class WizardUI {
             staging,
             update_dns_a_record: updateDns,
             target_ip: targetIp,
+            async_mode: true,
+            auto_renew: this.autoRenewCheckbox ? this.autoRenewCheckbox.checked : true,
           }),
         });
-        const data = await resp.json();
-        if (!data.ok) {
-          this._showWizardMsg(data.error || "DigitalOcean provisioning failed.", false);
+        const rawText = await resp.text();
+        let data = null;
+        try {
+          data = JSON.parse(rawText);
+        } catch (_) {}
+
+        // Poll background job if server returned pending=true (avoids proxy/browser timeouts)
+        if (resp.ok && data?.pending && data?.job_id) {
+          const jobId = data.job_id;
+          const maxWaitMs = 210_000;
+          while (performance.now() - startedAt < maxWaitMs) {
+            await new Promise((r) => setTimeout(r, 2000));
+            const pollResp = await fetch(`/api/wizard/tls/digitalocean/status/${encodeURIComponent(jobId)}`, {
+              cache: "no-store",
+            });
+            const pollText = await pollResp.text();
+            let pollData = null;
+            try {
+              pollData = JSON.parse(pollText);
+            } catch (_) {
+              data = { ok: false, error: `Invalid poll response (HTTP ${pollResp.status})` };
+              break;
+            }
+            if (!pollResp.ok) {
+              data = { ok: false, error: pollData?.detail || pollData?.error || `Poll HTTP ${pollResp.status}` };
+              break;
+            }
+            if (pollData.done) {
+              data = pollData;
+              break;
+            }
+            this._showWizardMsg(
+              `Provisioning certificate via DigitalOcean DNS-01... (${pollData.elapsed_seconds ?? 0}s elapsed)`,
+              true
+            );
+          }
+          if (data?.pending && !data?.done) {
+            data = { ok: false, error: "Timed out waiting for DigitalOcean provisioning job." };
+          }
+        }
+
+        if (!resp.ok || !data?.ok) {
+          const errMsg = data?.error || data?.detail || `HTTP ${resp.status} ${resp.statusText}`;
+          this._showWizardMsg(errMsg || "DigitalOcean provisioning failed.", false);
         } else {
-          this._showWizardMsg(
-            `${data.message}. Restart the container to activate the new HTTPS certificate.`,
-            true
-          );
+          const suffix = data.hot_reloaded
+            ? `New HTTPS certificate is active immediately (no container restart needed). Visit https://${data.domain || domain}`
+            : "Restart the container to activate the new HTTPS certificate.";
+          this._syncProvisionButtonLabels({ active_mode: "digitalocean", is_self_signed: false });
+          this._showWizardMsg(`${data.message}. ${suffix}`, true);
         }
       } catch (err) {
         this._showWizardMsg(`Error: ${err.message}`, false);
+      } finally {
+        btn.disabled = false;
       }
     });
 
@@ -112,7 +207,10 @@ export class WizardUI {
         if (!data.ok) {
           this._showWizardMsg(data.error || "DNS-01 verification failed.", false);
         } else {
-          this._showWizardMsg(`${data.message}. Restart the container to activate.`, true);
+          const suffix = data.hot_reloaded
+            ? "New HTTPS certificate is active immediately."
+            : "Restart the container to activate.";
+          this._showWizardMsg(`${data.message}. ${suffix}`, true);
         }
       } catch (err) {
         this._showWizardMsg(`Error: ${err.message}`, false);
@@ -145,7 +243,10 @@ export class WizardUI {
         if (!data.ok) {
           this._showWizardMsg(data.error || "HTTP-01 validation failed.", false);
         } else {
-          this._showWizardMsg(`${data.message}. Restart container to activate.`, true);
+          const suffix = data.hot_reloaded
+            ? "New HTTPS certificate is active immediately."
+            : "Restart container to activate.";
+          this._showWizardMsg(`${data.message}. ${suffix}`, true);
         }
       } catch (err) {
         this._showWizardMsg(`Error: ${err.message}`, false);
@@ -170,7 +271,10 @@ export class WizardUI {
         if (!data.ok) {
           this._showWizardMsg(data.error || "Custom certificate invalid.", false);
         } else {
-          this._showWizardMsg("Custom certificate saved. Restart container to activate.", true);
+          const suffix = data.hot_reloaded
+            ? "Custom certificate is now active immediately."
+            : "Custom certificate saved. Restart container to activate.";
+          this._showWizardMsg(suffix, true);
         }
       } catch (err) {
         this._showWizardMsg(`Error: ${err.message}`, false);
@@ -192,6 +296,7 @@ export class WizardUI {
         document.querySelector('input[name="wizTlsMode"]:checked')?.value || "local_ca";
       const payload = {
         tls_mode: selectedMode,
+        letsencrypt_auto_renew: this.autoRenewCheckbox ? this.autoRenewCheckbox.checked : true,
         media_server: document.getElementById("wizMediaServer").value,
         media_server_url: document.getElementById("wizMediaUrl").value.trim(),
         media_server_key: document.getElementById("wizMediaKey").value.trim(),
@@ -282,12 +387,14 @@ export class WizardUI {
           document.getElementById("wizDnsEmail").value = s.letsencrypt_email;
           document.getElementById("wizHttpEmail").value = s.letsencrypt_email;
         }
-        if (data.detected_ips?.length) {
-          document.getElementById("wizDoTargetIp").value = data.detected_ips[0];
-        }
         if (s.media_server) document.getElementById("wizMediaServer").value = s.media_server;
         if (s.media_server_url) document.getElementById("wizMediaUrl").value = s.media_server_url;
         if (s.media_path_map) document.getElementById("wizPathMap").value = s.media_path_map;
+        if (this.autoRenewCheckbox) {
+          this.autoRenewCheckbox.checked = s.letsencrypt_auto_renew !== false;
+        }
+        this._syncAutoRenewRow();
+        this._syncProvisionButtonLabels(data.tls);
       }
     } catch (_) {}
     if (!this.wizardDialog.open) this.wizardDialog.showModal();

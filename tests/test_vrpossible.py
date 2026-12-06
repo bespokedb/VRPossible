@@ -12,7 +12,7 @@ from pathlib import Path
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 from fastapi.testclient import TestClient
 
@@ -39,7 +39,7 @@ def _make_synthetic_bif(frames: list[bytes], interval_ms: int = 10000) -> bytes:
 
 
 def _make_self_signed_pem(cn: str = "test.local") -> tuple[str, str]:
-    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    key = ec.generate_private_key(ec.SECP384R1())
     now = datetime.datetime.now(datetime.UTC)
     name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, cn)])
     cert = (
@@ -50,13 +50,13 @@ def _make_self_signed_pem(cn: str = "test.local") -> tuple[str, str]:
         .serial_number(x509.random_serial_number())
         .not_valid_before(now - datetime.timedelta(days=1))
         .not_valid_after(now + datetime.timedelta(days=30))
-        .sign(key, hashes.SHA256())
+        .sign(key, hashes.SHA384())
     )
     return (
         cert.public_bytes(serialization.Encoding.PEM).decode("utf-8"),
         key.private_bytes(
             serialization.Encoding.PEM,
-            serialization.PrivateFormat.TraditionalOpenSSL,
+            serialization.PrivateFormat.PKCS8,
             serialization.NoEncryption(),
         ).decode("utf-8"),
     )
@@ -133,22 +133,26 @@ class VRPossibleTestSuite(unittest.TestCase):
         self.assertEqual(body["tls"]["active_mode"], "traefik")
         self.assertFalse(body["tls"]["wizard_required"])
 
-        # 4. Hardened SSLContext enforces TLS 1.2+ and ECDHE+AEAD only (no CBC/SHA1/RSA-kex/DHE)
+        # 4. Hardened SSLContext enforces strict TLS 1.3 only + ECDSA/ECDHE P-384 (no TLS 1.2, no P-256)
         tls = TLSManager(s)
-        srv_cert, srv_key, _ = tls.ensure_local_ca_cert()
+        srv_cert, srv_key, ca_cert = tls.ensure_local_ca_cert()
+        loaded_key = serialization.load_pem_private_key(srv_key.read_bytes(), password=None)
+        self.assertIsInstance(loaded_key, ec.EllipticCurvePrivateKey)
+        self.assertEqual(loaded_key.curve.name, "secp384r1")
+        loaded_ca = x509.load_pem_x509_certificate(ca_cert.read_bytes())
+        self.assertIsInstance(loaded_ca.public_key(), ec.EllipticCurvePublicKey)
+        self.assertEqual(loaded_ca.public_key().curve.name, "secp384r1")
+
         ctx = build_hardened_ssl_context(srv_cert, srv_key)
-        self.assertEqual(ctx.minimum_version, ssl.TLSVersion.TLSv1_2)
+        self.assertEqual(ctx.minimum_version, ssl.TLSVersion.TLSv1_3)
+        self.assertEqual(ctx.maximum_version, ssl.TLSVersion.TLSv1_3)
         self.assertTrue(bool(ctx.options & ssl.OP_NO_COMPRESSION))
         self.assertTrue(bool(ctx.options & ssl.OP_CIPHER_SERVER_PREFERENCE))
-        ciphers = ctx.get_ciphers()
-        self.assertGreater(len(ciphers), 0)
-        for cipher in ciphers:
+        tls13_ciphers = [c for c in ctx.get_ciphers() if c["protocol"] == "TLSv1.3"]
+        self.assertGreater(len(tls13_ciphers), 0)
+        for cipher in tls13_ciphers:
             name = cipher["name"]
-            proto = cipher["protocol"]
-            self.assertIn(proto, {"TLSv1.2", "TLSv1.3"})
-            if proto == "TLSv1.2":
-                self.assertTrue(name.startswith("ECDHE-"), f"Non-ECDHE cipher allowed: {name}")
-                self.assertTrue("GCM" in name or "POLY1305" in name, f"Non-AEAD cipher allowed: {name}")
+            self.assertTrue("GCM" in name or "POLY1305" in name, f"Non-AEAD cipher allowed: {name}")
 
     def test_media_server_polymorphic_emby_vs_jellyfin(self) -> None:
         s_emby = Settings(
