@@ -2,11 +2,20 @@ name: Build and Publish VRPossible to GHCR
 
 on:
   push:
-    branches:
-      - main
     tags:
+      - "v*.*"
       - "v*.*.*"
   workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version tag (e.g. v1.1 for standard release, v1.0.2 for minor release)"
+        required: true
+        type: string
+      update_latest:
+        description: "Also move the :latest multi-arch tag to this release"
+        required: false
+        default: true
+        type: boolean
 
 env:
   REGISTRY: ghcr.io
@@ -16,12 +25,31 @@ jobs:
   build-and-push:
     runs-on: ubuntu-latest
     permissions:
-      contents: read
+      contents: write
       packages: write
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+
+      - name: Resolve and validate release version
+        id: ver
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            VERSION="${{ inputs.version }}"
+            UPDATE_LATEST="${{ inputs.update_latest }}"
+          else
+            VERSION="${GITHUB_REF_NAME}"
+            UPDATE_LATEST="true"
+          fi
+          if [[ ! "$VERSION" =~ ^v[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
+            echo "::error::Invalid version '$VERSION'. Expected v1.x (default) or v1.x.x (minor)."
+            exit 1
+          fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "update_latest=${UPDATE_LATEST}" >> "$GITHUB_OUTPUT"
+          echo "Resolved release version: ${VERSION} (update_latest=${UPDATE_LATEST})"
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v4
@@ -36,17 +64,15 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Extract Docker metadata (tags & labels)
+      - name: Extract Docker metadata labels
         id: meta
         uses: docker/metadata-action@v6
         with:
           images: ${{ env.IMAGE_NAME }}
           tags: |
-            type=raw,value=latest,enable={{is_default_branch}}
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=${{ steps.ver.outputs.version }}
 
-      - name: Build and push linux/amd64 (tagged amd64)
+      - name: Build and push linux/amd64 (${{ steps.ver.outputs.version }}-amd64)
         id: build-amd64
         uses: docker/build-push-action@v7
         with:
@@ -55,12 +81,12 @@ jobs:
           push: true
           provenance: false
           sbom: false
-          tags: ${{ env.IMAGE_NAME }}:amd64
+          tags: ${{ env.IMAGE_NAME }}:${{ steps.ver.outputs.version }}-amd64
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=amd64
           cache-to: type=gha,mode=max,scope=amd64
 
-      - name: Build and push linux/arm64 (tagged arm64)
+      - name: Build and push linux/arm64 (${{ steps.ver.outputs.version }}-arm64)
         id: build-arm64
         uses: docker/build-push-action@v7
         with:
@@ -69,21 +95,40 @@ jobs:
           push: true
           provenance: false
           sbom: false
-          tags: ${{ env.IMAGE_NAME }}:arm64
+          tags: ${{ env.IMAGE_NAME }}:${{ steps.ver.outputs.version }}-arm64
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=arm64
           cache-to: type=gha,mode=max,scope=arm64
 
-      - name: Create multi-arch manifest index (latest / semver)
+      - name: Create multi-arch manifest index (${{ steps.ver.outputs.version }} + latest)
         env:
-          TAGS: ${{ steps.meta.outputs.tags }}
+          VERSION: ${{ steps.ver.outputs.version }}
+          UPDATE_LATEST: ${{ steps.ver.outputs.update_latest }}
           AMD64_DIGEST: ${{ steps.build-amd64.outputs.digest }}
           ARM64_DIGEST: ${{ steps.build-arm64.outputs.digest }}
         run: |
-          TAG_ARGS=()
-          while IFS= read -r tag; do
-            [ -n "$tag" ] && TAG_ARGS+=(-t "$tag")
-          done <<< "$TAGS"
+          TAG_ARGS=(-t "${IMAGE_NAME}:${VERSION}")
+          if [ "${UPDATE_LATEST}" = "true" ]; then
+            TAG_ARGS+=(-t "${IMAGE_NAME}:latest")
+          fi
           docker buildx imagetools create "${TAG_ARGS[@]}" \
             "${IMAGE_NAME}@${AMD64_DIGEST}" \
             "${IMAGE_NAME}@${ARM64_DIGEST}"
+
+      - name: Create or update GitHub Release from releases/${{ steps.ver.outputs.version }}.md
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          NOTES_FILE="releases/${VERSION}.md"
+          if [ ! -f "$NOTES_FILE" ]; then
+            echo "No ${NOTES_FILE} found; generating default release notes."
+            NOTES_ARGS=(--generate-notes)
+          else
+            NOTES_ARGS=(--notes-file "$NOTES_FILE")
+          fi
+          if gh release view "$VERSION" >/dev/null 2>&1; then
+            gh release edit "$VERSION" --title "VRPossible ${VERSION}" "${NOTES_ARGS[@]}"
+          else
+            gh release create "$VERSION" --title "VRPossible ${VERSION}" "${NOTES_ARGS[@]}"
+          fi
