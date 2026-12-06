@@ -55,17 +55,15 @@ jobs:
             exit 1
           fi
 
+          CRANE=(docker run --rm -e DOCKER_CONFIG=/docker-config -v "$HOME/.docker:/docker-config:ro" gcr.io/go-containerregistry/crane)
+
           # Attach versioned arch tags directly onto the exact underlying child digests (zero duplicate/wrapper digests)
-          docker run --rm -v "$HOME/.docker:/root/.docker:ro" gcr.io/go-containerregistry/crane \
-            tag "${IMAGE_NAME}@${AMD64_DIGEST}" "${VERSION}-amd64"
-          docker run --rm -v "$HOME/.docker:/root/.docker:ro" gcr.io/go-containerregistry/crane \
-            tag "${IMAGE_NAME}@${ARM64_DIGEST}" "${VERSION}-arm64"
+          "${CRANE[@]}" tag "${IMAGE_NAME}@${AMD64_DIGEST}" "${VERSION}-amd64"
+          "${CRANE[@]}" tag "${IMAGE_NAME}@${ARM64_DIGEST}" "${VERSION}-arm64"
 
           if [ "${UPDATE_LATEST}" = "true" ]; then
-            docker run --rm -v "$HOME/.docker:/root/.docker:ro" gcr.io/go-containerregistry/crane \
-              tag "${IMAGE_NAME}@${AMD64_DIGEST}" "amd64"
-            docker run --rm -v "$HOME/.docker:/root/.docker:ro" gcr.io/go-containerregistry/crane \
-              tag "${IMAGE_NAME}@${ARM64_DIGEST}" "arm64"
+            "${CRANE[@]}" tag "${IMAGE_NAME}@${AMD64_DIGEST}" "amd64"
+            "${CRANE[@]}" tag "${IMAGE_NAME}@${ARM64_DIGEST}" "arm64"
           fi
 
           MULTI_ARGS=(-t "${IMAGE_NAME}:${VERSION}")
