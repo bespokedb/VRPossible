@@ -48,6 +48,7 @@ LABEL org.opencontainers.image.source="https://github.com/bespokedb/VRPossible" 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PATH="/opt/venv/bin:$PATH" \
+    OPENSSL_CONF=/etc/ssl/vrpossible-pqc.cnf \
     PUID=99 \
     PGID=100 \
     UMASK=0022 \
@@ -78,6 +79,7 @@ WORKDIR /app
 COPY --from=builder /opt/venv /opt/venv
 COPY app/ /app/app/
 COPY --from=builder /build/vendor/ /app/app/static/vendor/
+COPY docker/vrpossible-pqc.cnf /etc/ssl/vrpossible-pqc.cnf
 COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN chmod +x /usr/local/bin/entrypoint.sh \
     && mkdir -p /config /media
