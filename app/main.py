@@ -22,6 +22,7 @@ from app.services.media_server import MediaServerClient
 from app.tls_manager import (
     API_KEY_DNS_PROVIDERS,
     HARDENED_ECDH_CURVE,
+    HARDENED_PQC_GROUPS,
     HSTS_HEADER_VALUE,
     TLSManager,
     build_hardened_ssl_context,
@@ -249,10 +250,10 @@ async def _serve_dual(settings: Settings) -> None:
     )
     servers.append(uvicorn.Server(https_config))
     logger.info(
-        "VRPossible HTTPS listener ready on https://0.0.0.0:%s (TLS mode: %s, TLS 1.3 only, ECDHE %s + AEAD, HSTS enabled)",
+        "VRPossible HTTPS listener ready on https://0.0.0.0:%s (TLS mode: %s, TLS 1.3 only, PQC groups: %s, HSTS enabled)",
         settings.frontend_https_port,
         active_cert.mode,
-        HARDENED_ECDH_CURVE,
+        HARDENED_PQC_GROUPS if HARDENED_PQC_GROUPS else HARDENED_ECDH_CURVE,
     )
 
     # 2. Internal HTTP Port 80 Listener - ONLY bound when Traefik proxy mode is enabled.
