@@ -31,16 +31,23 @@ from app.network import get_non_loopback_ipv4s
 
 HSTS_HEADER_VALUE = "max-age=63072000; includeSubDomains; preload"
 
-# Strict TLS 1.3-only curve: NIST P-384 (secp384r1) — P-256 (secp256r1) and TLS 1.2 are disabled.
-# TLS 1.3 negotiates ephemeral ECDHE + AEAD suites only (TLS_AES_256_GCM_SHA384 / TLS_CHACHA20_POLY1305_SHA256).
+# Strict TLS 1.3-only Post-Quantum Key Exchange (OpenSSL 3.5+ via docker/vrpossible-pqc.cnf):
+# Prefers NIST Level 5 ML-KEM-1024 + P-384 (SecP384r1MLKEM1024), negotiates ML-KEM-768 + X25519
+# (X25519MLKEM768) for modern browsers, with NO classical fallback (no P-256, no TLS 1.2).
+HARDENED_PQC_GROUPS = "SecP384r1MLKEM1024:X25519MLKEM768"
 HARDENED_ECDH_CURVE = "secp384r1"
 
 # Let's Encrypt DNS-01 providers that authenticate via an API key and support unattended auto-renewal.
 API_KEY_DNS_PROVIDERS = frozenset({"digitalocean"})
 
 
+def _certbot_env() -> dict[str, str]:
+    """Return subprocess env without OPENSSL_CONF so Certbot outbound ACME/DNS API calls use system defaults."""
+    return {k: v for k, v in os.environ.items() if k != "OPENSSL_CONF"}
+
+
 def build_hardened_ssl_context(cert_path: Path, key_path: Path) -> ssl.SSLContext:
-    """Build a strict TLS 1.3-only SSLContext (ECDSA/ECDHE secp384r1 + AEAD; no TLS 1.2, no P-256)."""
+    """Build a strict TLS 1.3-only Post-Quantum SSLContext (ML-KEM hybrid + AEAD; no TLS 1.2, no P-256)."""
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.minimum_version = ssl.TLSVersion.TLSv1_3
     ctx.maximum_version = ssl.TLSVersion.TLSv1_3
@@ -50,7 +57,11 @@ def build_hardened_ssl_context(cert_path: Path, key_path: Path) -> ssl.SSLContex
         | ssl.OP_SINGLE_ECDH_USE
         | getattr(ssl, "OP_NO_RENEGOTIATION", 0)
     )
-    ctx.set_ecdh_curve(HARDENED_ECDH_CURVE)
+    # On OpenSSL 3.5+ with OPENSSL_CONF (/etc/ssl/vrpossible-pqc.cnf), preserve the strict PQC
+    # group list (SecP384r1MLKEM1024:X25519MLKEM768, no classical fallback). Only call set_ecdh_curve
+    # on older OpenSSL (<3.5) dev hosts where ML-KEM is not compiled in.
+    if ssl.OPENSSL_VERSION_INFO < (3, 5, 0) or not os.environ.get("OPENSSL_CONF"):
+        ctx.set_ecdh_curve(HARDENED_ECDH_CURVE)
     ctx.load_cert_chain(certfile=str(cert_path), keyfile=str(key_path))
     return ctx
 
@@ -387,7 +398,7 @@ class TLSManager:
             cmd.append("--staging")
 
         try:
-            proc = subprocess.run(cmd, check=False, capture_output=True, text=True, timeout=180)
+            proc = subprocess.run(cmd, check=False, capture_output=True, text=True, timeout=180, env=_certbot_env())
             if proc.returncode != 0:
                 return {
                     "ok": False,
@@ -452,7 +463,7 @@ class TLSManager:
             cmd.append("--staging")
 
         try:
-            proc = subprocess.run(cmd, check=False, capture_output=True, text=True, timeout=120)
+            proc = subprocess.run(cmd, check=False, capture_output=True, text=True, timeout=120, env=_certbot_env())
             if proc.returncode != 0:
                 return {
                     "ok": False,
@@ -532,7 +543,9 @@ class TLSManager:
             cmd.append("--staging")
 
         self._manual_signal_file = proceed_file
-        self._manual_proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self._manual_proc = subprocess.Popen(
+            cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=_certbot_env()
+        )
 
         for _ in range(50):
             if token_file.is_file():
@@ -653,5 +666,5 @@ class TLSManager:
             "--logs-dir",
             "/tmp/certbot-logs",
         ]
-        proc = subprocess.run(cmd, check=False, capture_output=True, text=True, timeout=180)
+        proc = subprocess.run(cmd, check=False, capture_output=True, text=True, timeout=180, env=_certbot_env())
         return {"ok": proc.returncode == 0, "stdout": proc.stdout, "stderr": proc.stderr}
