@@ -785,8 +785,18 @@ button.icon-btn:hover {
 }
 
 @media (hover: none), (pointer: coarse) {
-  .video-js .vjs-volume-panel .vjs-volume-control {
+  .video-js .vjs-volume-panel,
+  .video-js .vjs-volume-panel.vjs-hover,
+  .video-js .vjs-volume-panel:hover {
+    width: 4em !important;
+  }
+  .video-js .vjs-volume-panel .vjs-volume-control,
+  .video-js .vjs-volume-panel.vjs-hover .vjs-volume-control,
+  .video-js .vjs-volume-panel .vjs-volume-control.vjs-volume-horizontal {
     display: none !important;
+    width: 0 !important;
+    opacity: 0 !important;
+    pointer-events: none !important;
   }
 }
 
