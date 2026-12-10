@@ -23,6 +23,7 @@ import { AuthUI } from "./auth-ui.js";
 const HEVC_SUPPRESS_KEY = "vrpossible_suppress_hevc_warning";
 const INCOGNITO_KEY = "vrpossible_incognito_mode";
 const AUTOPLAY_KEY = "vrpossible_autoplay_mode";
+const BUFFER_SECONDS_KEY = "vrpossible_buffer_seconds";
 const TOOLBAR_LAYOUT_KEY = "vrpossible_toolbar_layout_v1";
 
 const DEFAULT_TOOLBAR_ITEMS = [
@@ -37,6 +38,7 @@ const DEFAULT_TOOLBAR_ITEMS = [
   { id: "theater", label: "🎬 Theater Mode", enabled: true },
   { id: "speed", label: "⏩ Playback Speed", enabled: false },
   { id: "subtitles", label: "💬 Subtitles (CC)", enabled: false },
+  { id: "buffer", label: "📶 Buffer Target (0–30s)", enabled: false },
   { id: "autoplay", label: "▶️ Auto-Play Toggle", enabled: false },
   { id: "incognito", label: "🕵️ Incognito Mode", enabled: false },
 ];
@@ -69,6 +71,11 @@ const subtitleBtn = document.getElementById("subtitleBtn");
 const theaterBtn = document.getElementById("theaterBtn");
 const exitTheaterBtn = document.getElementById("exitTheaterBtn");
 const vrSubtitleOverlay = document.getElementById("vrSubtitleOverlay");
+const bufferBtn = document.getElementById("bufferBtn");
+const bufferDialog = document.getElementById("bufferDialog");
+const bufferRangeInput = document.getElementById("bufferRangeInput");
+const bufferValueLabel = document.getElementById("bufferValueLabel");
+const bufferResetBtn = document.getElementById("bufferResetBtn");
 const autoplayBtn = document.getElementById("autoplayBtn");
 const incognitoBtn = document.getElementById("incognitoBtn");
 const enterVrBtn = document.getElementById("enterVrBtn");
@@ -150,6 +157,270 @@ const vr = new VRRenderer(player, {
 });
 
 const bifScrub = new BifScrubController(player);
+
+/* Mobile Vertical Volume Popover (tap sound button on touch -> drag dot on vertical line) */
+function initMobileVolumePopover() {
+  const host = player.el();
+  if (!host) return;
+  const volPanel = host.querySelector(".vjs-volume-panel");
+  const muteBtn = volPanel?.querySelector(".vjs-mute-control");
+  if (!volPanel || !muteBtn) return;
+
+  const pop = document.createElement("div");
+  pop.className = "vr-mobile-vol-popover";
+  pop.setAttribute("role", "slider");
+  pop.setAttribute("tabindex", "0");
+  pop.setAttribute("aria-label", "Volume");
+  pop.setAttribute("aria-orientation", "vertical");
+  pop.setAttribute("aria-valuemin", "0");
+  pop.setAttribute("aria-valuemax", "100");
+  pop.setAttribute("aria-hidden", "true");
+  pop.innerHTML =
+    '<div class="vr-mobile-vol-pct">100%</div>' +
+    '<div class="vr-mobile-vol-track">' +
+    '<div class="vr-mobile-vol-line">' +
+    '<div class="vr-mobile-vol-fill"></div>' +
+    '<div class="vr-mobile-vol-dot"></div>' +
+    "</div></div>";
+  host.appendChild(pop);
+
+  const pctEl = pop.querySelector(".vr-mobile-vol-pct");
+  const trackEl = pop.querySelector(".vr-mobile-vol-track");
+  const fillEl = pop.querySelector(".vr-mobile-vol-fill");
+  const dotEl = pop.querySelector(".vr-mobile-vol-dot");
+
+  const syncVisual = () => {
+    const level = player.muted() ? 0 : Math.max(0, Math.min(1, Number(player.volume()) || 0));
+    const pct = Math.round(level * 100);
+    pctEl.textContent = pct === 0 ? "0%" : `${pct}%`;
+    fillEl.style.height = `${pct}%`;
+    dotEl.style.bottom = `${pct}%`;
+    pop.setAttribute("aria-valuenow", String(pct));
+    pop.setAttribute("aria-valuetext", pct === 0 ? "Muted" : `${pct}%`);
+  };
+
+  const setPopOpen = (open) => {
+    pop.classList.toggle("open", open);
+    pop.setAttribute("aria-hidden", open ? "false" : "true");
+    muteBtn.setAttribute("aria-expanded", open ? "true" : "false");
+  };
+
+  const positionPopover = () => {
+    const hostRect = host.getBoundingClientRect();
+    const btnRect = muteBtn.getBoundingClientRect();
+    const left = Math.max(6, Math.min(hostRect.width - 50, btnRect.left - hostRect.left + btnRect.width / 2 - 22));
+    pop.style.left = `${Math.round(left)}px`;
+  };
+
+  const setFromClientY = (clientY) => {
+    const rect = trackEl.getBoundingClientRect();
+    if (!rect.height) return;
+    const ratio = Math.max(0, Math.min(1, (rect.bottom - clientY) / rect.height));
+    player.muted(ratio <= 0.005);
+    player.volume(ratio);
+    syncVisual();
+  };
+
+  let lastPointerWasTouch = false;
+  muteBtn.addEventListener(
+    "pointerdown",
+    (e) => {
+      lastPointerWasTouch = e.pointerType === "touch";
+    },
+    true
+  );
+
+  // Intercept touch clicks on the mute button so tap opens the vertical slider instead of quick-muting
+  muteBtn.addEventListener(
+    "click",
+    (e) => {
+      const isCoarse = window.matchMedia("(hover: none), (pointer: coarse)").matches;
+      if (!lastPointerWasTouch && !isCoarse) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      const willOpen = !pop.classList.contains("open");
+      if (willOpen) {
+        syncVisual();
+        positionPopover();
+        setPopOpen(true);
+        player.userActive(true);
+      } else {
+        setPopOpen(false);
+      }
+    },
+    true
+  );
+
+  let draggingVol = false;
+  trackEl.addEventListener("pointerdown", (e) => {
+    e.stopPropagation();
+    draggingVol = true;
+    try {
+      trackEl.setPointerCapture(e.pointerId);
+    } catch (_) {}
+    setFromClientY(e.clientY);
+  });
+  trackEl.addEventListener("pointermove", (e) => {
+    if (!draggingVol) return;
+    e.stopPropagation();
+    setFromClientY(e.clientY);
+  });
+  const stopDrag = (e) => {
+    if (!draggingVol) return;
+    draggingVol = false;
+    try {
+      trackEl.releasePointerCapture(e.pointerId);
+    } catch (_) {}
+  };
+  trackEl.addEventListener("pointerup", stopDrag);
+  trackEl.addEventListener("pointercancel", stopDrag);
+
+  pop.addEventListener("pointerdown", (e) => e.stopPropagation());
+  pop.addEventListener("click", (e) => e.stopPropagation());
+  pop.addEventListener("keydown", (e) => {
+    const cur = player.muted() ? 0 : Number(player.volume()) || 0;
+    if (e.key === "ArrowUp" || e.key === "ArrowRight") {
+      e.preventDefault();
+      const next = Math.min(1, cur + 0.05);
+      player.muted(false);
+      player.volume(next);
+    } else if (e.key === "ArrowDown" || e.key === "ArrowLeft") {
+      e.preventDefault();
+      const next = Math.max(0, cur - 0.05);
+      player.muted(next <= 0.005);
+      player.volume(next);
+    } else if (e.key === "Home") {
+      e.preventDefault();
+      player.muted(true);
+      player.volume(0);
+    } else if (e.key === "End") {
+      e.preventDefault();
+      player.muted(false);
+      player.volume(1);
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      setPopOpen(false);
+      muteBtn.focus();
+    }
+  });
+
+  document.addEventListener("pointerdown", (e) => {
+    if (pop.classList.contains("open") && !pop.contains(e.target) && !muteBtn.contains(e.target)) {
+      setPopOpen(false);
+    }
+  });
+
+  player.on("volumechange", syncVisual);
+  syncVisual();
+}
+
+player.ready(() => initMobileVolumePopover());
+
+/* Playback Buffer Target (5s default, 0–30s configurable; hidden from main toolbar out of the box) */
+let bufferTargetSeconds = (() => {
+  const raw = localStorage.getItem(BUFFER_SECONDS_KEY);
+  if (raw === null) return 5;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) ? Math.max(0, Math.min(30, Math.round(parsed))) : 5;
+})();
+
+function syncBufferUI() {
+  const label = bufferTargetSeconds === 0 ? "Off" : `${bufferTargetSeconds}s`;
+  const textVal = bufferTargetSeconds === 0 ? "0 seconds, disabled" : `${bufferTargetSeconds} seconds`;
+  if (bufferBtn) bufferBtn.textContent = `📶 Buffer: ${label}`;
+  if (bufferRangeInput) {
+    bufferRangeInput.value = String(bufferTargetSeconds);
+    bufferRangeInput.setAttribute("aria-valuetext", textVal);
+  }
+  if (bufferValueLabel) bufferValueLabel.textContent = bufferTargetSeconds === 0 ? "0s (Off)" : `${bufferTargetSeconds}s`;
+}
+
+function setBufferTargetSeconds(sec) {
+  bufferTargetSeconds = Math.max(0, Math.min(30, Math.round(Number(sec) || 0)));
+  try {
+    localStorage.setItem(BUFFER_SECONDS_KEY, String(bufferTargetSeconds));
+  } catch (_) {}
+  syncBufferUI();
+}
+
+if (bufferBtn && bufferDialog) {
+  bufferBtn.addEventListener("click", () => {
+    syncBufferUI();
+    if (!bufferDialog.open) bufferDialog.showModal();
+  });
+}
+if (bufferRangeInput) {
+  bufferRangeInput.addEventListener("input", () => setBufferTargetSeconds(bufferRangeInput.value));
+}
+if (bufferResetBtn) {
+  bufferResetBtn.addEventListener("click", () => setBufferTargetSeconds(5));
+}
+syncBufferUI();
+
+(() => {
+  let holdingForBuffer = false;
+  let bufferPollTimer = null;
+  let holdStartedAt = 0;
+
+  const getBufferedAhead = () => {
+    const cur = player.currentTime() || 0;
+    const dur = player.duration();
+    const ranges = player.buffered();
+    if (!ranges || !ranges.length) return 0;
+    for (let i = 0; i < ranges.length; i++) {
+      if (ranges.start(i) <= cur + 0.5 && ranges.end(i) >= cur) {
+        const ahead = ranges.end(i) - cur;
+        if (Number.isFinite(dur) && ranges.end(i) >= dur - 0.5) return Infinity;
+        return Math.max(0, ahead);
+      }
+    }
+    return 0;
+  };
+
+  const stopBufferHold = () => {
+    holdingForBuffer = false;
+    clearInterval(bufferPollTimer);
+    bufferPollTimer = null;
+  };
+
+  const maybeHoldForBuffer = () => {
+    if (bufferTargetSeconds <= 0 || holdingForBuffer || player.paused()) return;
+    const dur = player.duration();
+    const cur = player.currentTime() || 0;
+    const remaining = Number.isFinite(dur) ? Math.max(0, dur - cur) : bufferTargetSeconds;
+    const goal = Math.min(bufferTargetSeconds, Math.max(0, remaining - 0.5));
+    if (goal <= 0.5) return;
+    if (getBufferedAhead() >= goal) return;
+
+    holdingForBuffer = true;
+    holdStartedAt = performance.now();
+    player.pause();
+    vr.showToast(`Buffering ${bufferTargetSeconds}s...`);
+
+    clearInterval(bufferPollTimer);
+    bufferPollTimer = setInterval(() => {
+      if (!holdingForBuffer) {
+        stopBufferHold();
+        return;
+      }
+      const ahead = getBufferedAhead();
+      const waitedMs = performance.now() - holdStartedAt;
+      if (ahead >= goal || waitedMs > Math.max(12000, bufferTargetSeconds * 1500)) {
+        stopBufferHold();
+        player.play().catch(() => {});
+      }
+    }, 250);
+  };
+
+  player.on("waiting", () => maybeHoldForBuffer());
+  player.on("play", () => {
+    if (holdingForBuffer) {
+      stopBufferHold();
+    }
+  });
+  player.on("emptied", () => stopBufferHold());
+  player.on("ended", () => stopBufferHold());
+})();
 
 const libraryUI = new LibraryUI({
   onSelectItem: (item, options) => loadRemoteOrMountItem(item, options),
