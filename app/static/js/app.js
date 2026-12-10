@@ -147,7 +147,21 @@ let activeProfile = null;
 const vr = new VRRenderer(player, {
   onStats: (w, h, fps) => {
     const tierShort = activeProfile?.id || "auto";
-    statsBadge.textContent = `${w}×${h} • ${fps} fps • ${tierShort}`;
+    const vid = vr.getVideoEl();
+    let bufAhead = 0;
+    try {
+      const cur = player.currentTime() || 0;
+      const r = player.buffered();
+      for (let i = 0; r && i < r.length; i++) {
+        if (r.start(i) <= cur + 0.5 && r.end(i) >= cur) {
+          bufAhead = Math.max(0, r.end(i) - cur);
+          break;
+        }
+      }
+    } catch (_) {}
+    const q = vid?.getVideoPlaybackQuality?.();
+    const dropped = q ? q.droppedVideoFrames : 0;
+    statsBadge.textContent = `${w}×${h} • ${fps} fps • buf ${bufAhead.toFixed(1)}s • drop ${dropped} • ${tierShort}`;
   },
   onProjectionAnnounce: () => {
     const label = projectionSelect.options[projectionSelect.selectedIndex]?.text || projectionSelect.value;
@@ -225,7 +239,8 @@ function initMobileVolumePopover() {
   let lastTouchToggleAt = 0;
 
   const isTouchContext = () =>
-    lastPointerWasTouch || window.matchMedia("(hover: none), (pointer: coarse)").matches;
+    lastPointerWasTouch ||
+    window.matchMedia("(hover: none), (pointer: coarse), (max-width: 900px)").matches;
 
   const toggleVolumePopover = () => {
     const willOpen = !pop.classList.contains("open");
@@ -343,12 +358,12 @@ function initMobileVolumePopover() {
 
 player.ready(() => initMobileVolumePopover());
 
-/* Playback Buffer Target (5s default, 0–30s configurable; hidden from main toolbar out of the box) */
+/* Playback Buffer Target (0s Off by default, 0–30s configurable; hidden from main toolbar out of the box) */
 let bufferTargetSeconds = (() => {
   const raw = localStorage.getItem(BUFFER_SECONDS_KEY);
-  if (raw === null) return 5;
+  if (raw === null) return 0;
   const parsed = Number(raw);
-  return Number.isFinite(parsed) ? Math.max(0, Math.min(30, Math.round(parsed))) : 5;
+  return Number.isFinite(parsed) ? Math.max(0, Math.min(30, Math.round(parsed))) : 0;
 })();
 
 function syncBufferUI() {
@@ -380,7 +395,7 @@ if (bufferRangeInput) {
   bufferRangeInput.addEventListener("input", () => setBufferTargetSeconds(bufferRangeInput.value));
 }
 if (bufferResetBtn) {
-  bufferResetBtn.addEventListener("click", () => setBufferTargetSeconds(5));
+  bufferResetBtn.addEventListener("click", () => setBufferTargetSeconds(0));
 }
 syncBufferUI();
 
