@@ -138,7 +138,7 @@ const player = videojs("vr-video", {
   fluid: false,
   controls: true,
   playbackRates: [0.5, 0.75, 1, 1.25, 1.5, 2],
-  userActions: { doubleClick: false },
+  userActions: { click: false, doubleClick: false },
 });
 
 const gpuInfo = inspectClientGpu();
@@ -222,31 +222,58 @@ function initMobileVolumePopover() {
   };
 
   let lastPointerWasTouch = false;
+  let lastTouchToggleAt = 0;
+
+  const isTouchContext = () =>
+    lastPointerWasTouch || window.matchMedia("(hover: none), (pointer: coarse)").matches;
+
+  const toggleVolumePopover = () => {
+    const willOpen = !pop.classList.contains("open");
+    if (willOpen) {
+      syncVisual();
+      positionPopover();
+      setPopOpen(true);
+      player.userActive(true);
+    } else {
+      setPopOpen(false);
+    }
+  };
+
   muteBtn.addEventListener(
     "pointerdown",
     (e) => {
       lastPointerWasTouch = e.pointerType === "touch";
+      if (isTouchContext()) {
+        e.stopPropagation();
+      }
     },
     true
   );
 
-  // Intercept touch clicks on the mute button so tap opens the vertical slider instead of quick-muting
+  // Intercept Video.js touch tap (touchend) BEFORE Video.js can toggle mute
+  muteBtn.addEventListener(
+    "touchend",
+    (e) => {
+      lastPointerWasTouch = true;
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+      lastTouchToggleAt = performance.now();
+      toggleVolumePopover();
+    },
+    true
+  );
+
+  // Intercept clicks on touch/coarse devices so tap opens the vertical slider instead of quick-muting
   muteBtn.addEventListener(
     "click",
     (e) => {
-      const isCoarse = window.matchMedia("(hover: none), (pointer: coarse)").matches;
-      if (!lastPointerWasTouch && !isCoarse) return;
+      if (!isTouchContext()) return;
       e.preventDefault();
+      e.stopPropagation();
       e.stopImmediatePropagation();
-      const willOpen = !pop.classList.contains("open");
-      if (willOpen) {
-        syncVisual();
-        positionPopover();
-        setPopOpen(true);
-        player.userActive(true);
-      } else {
-        setPopOpen(false);
-      }
+      if (performance.now() - lastTouchToggleAt < 400) return;
+      toggleVolumePopover();
     },
     true
   );
