@@ -86,7 +86,7 @@ def _build_local_range_response(path: Path, range_header: str | None) -> Respons
         headers = {
             "Accept-Ranges": "bytes",
             "Content-Length": str(file_size),
-            "Cache-Control": "no-store",
+            "Cache-Control": "private, max-age=3600",
         }
         return StreamingResponse(
             _file_chunk_generator(path, 0, file_size),
@@ -123,7 +123,7 @@ def _build_local_range_response(path: Path, range_header: str | None) -> Respons
         "Content-Range": f"bytes {start}-{end}/{file_size}",
         "Accept-Ranges": "bytes",
         "Content-Length": str(content_length),
-        "Cache-Control": "no-store",
+        "Cache-Control": "private, max-age=3600",
     }
     return StreamingResponse(
         _file_chunk_generator(path, start, content_length),
