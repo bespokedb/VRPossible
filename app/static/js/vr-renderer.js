@@ -624,8 +624,8 @@ export class VRRenderer {
       if (!this.isDragging) return;
       this.isDragging = false;
       if (!cancelled && !this.dragMoved) {
-        const isCoarse = window.matchMedia("(hover: none), (pointer: coarse)").matches;
-        if (e.pointerType === "touch" || isCoarse) {
+        const isMobileUi = window.matchMedia("(hover: none), (pointer: coarse), (max-width: 900px)").matches;
+        if (e.pointerType === "touch" || isMobileUi) {
           if (this._toggleTouchOverlay) this._toggleTouchOverlay();
         } else {
           this.player.paused() ? this.player.play() : this.player.pause();
@@ -636,6 +636,9 @@ export class VRRenderer {
 
     c.addEventListener("pointerup", (e) => endPointer(e, false));
     c.addEventListener("pointercancel", (e) => endPointer(e, true));
+    // Stop touchstart/touchend/click from bubbling to Video.js 7.21.1's built-in tap/pause handler
+    c.addEventListener("touchstart", (e) => e.stopPropagation(), { passive: true });
+    c.addEventListener("touchend", (e) => e.stopPropagation(), { passive: true });
     c.addEventListener(
       "click",
       (e) => {
@@ -722,9 +725,12 @@ export class VRRenderer {
     const hide = () => {
       clearTimeout(hideTimer);
       hideTimer = null;
+      if (overlay.contains(document.activeElement)) {
+        document.activeElement.blur();
+      }
+      overlay.inert = true;
       overlay.classList.remove("visible");
       overlay.setAttribute("aria-hidden", "true");
-      overlay.inert = true;
     };
     const show = () => {
       syncPlayIcon();
