@@ -570,13 +570,14 @@ button.icon-btn:hover {
   pointer-events: none !important;
 }
 
-/* Non-Metal / Standard GPU hidden tech element */
+/* Non-Metal / Standard GPU hidden tech element:
+   Keep full-size behind opaque WebGL canvas so Android Chrome doesn't throttle tiny 2x2 videos */
 .video-js.vr-active:not(.metal-compositor) video.vjs-tech {
   position: absolute !important;
   top: 0 !important;
   left: 0 !important;
-  width: 2px !important;
-  height: 2px !important;
+  width: 100% !important;
+  height: 100% !important;
   opacity: 1 !important;
   z-index: 1 !important;
   pointer-events: none !important;
@@ -784,7 +785,7 @@ button.icon-btn:hover {
   pointer-events: none;
 }
 
-@media (hover: none), (pointer: coarse) {
+@media (hover: none), (pointer: coarse), (max-width: 900px) {
   .video-js .vjs-volume-panel,
   .video-js .vjs-volume-panel.vjs-hover,
   .video-js .vjs-volume-panel:hover {
