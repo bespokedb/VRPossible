@@ -110,15 +110,15 @@ export const HARDWARE_PRESETS = {
   mobile: {
     id: "mobile",
     label: "Mobile / Tablet",
-    uploadMode: "blit",
-    maxEyeRes: 1440,
-    pixelRatio: 1.25,
+    uploadMode: "raw",
+    maxEyeRes: 0,
+    pixelRatio: 1.0,
     meshWidth: 48,
     meshHeight: 32,
     antialias: false,
-    metalVideoWorkaround: true,
+    metalVideoWorkaround: false,
     fov: 75,
-    dragSensitivity: 0.24,
+    dragSensitivity: 0.16,
     invertDrag: false,
     enableWebXR: false,
   },
@@ -160,9 +160,10 @@ export function inspectClientGpu() {
   const r = rendererStr.toLowerCase();
 
   let recommendedId = "igpu_post_arc";
+  const isTouchTablet = /macintosh/i.test(ua) && (navigator.maxTouchPoints || 0) > 1;
   if (/quest|oculus|pico|visionos/i.test(ua)) {
     recommendedId = "vr_headset";
-  } else if (/iphone|ipad|android/i.test(ua)) {
+  } else if (/iphone|ipad|android/i.test(ua) || isTouchTablet) {
     recommendedId = "mobile";
   } else if (r.includes("apple")) {
     if (/\bm[56]\b/i.test(rendererStr)) {
@@ -182,7 +183,7 @@ export function inspectClientGpu() {
     /radeon.*vega/i.test(r)
   ) {
     recommendedId = "igpu_pre_arc";
-  } else if (/intel.*(arc|xe|uhd\s*770)|radeon\s*(6[68]0m|7[468]0m|8[689]0m|graphics)/i.test(r)) {
+  } else if (/intel.*(arc|xe|uhd\s*770)|radeon.*(6[68]0m|7[468]0m|8[689]0m|graphics)/i.test(r)) {
     recommendedId = "igpu_post_arc";
   } else if (/macintosh/i.test(ua)) {
     recommendedId = "apple_m1_m4";

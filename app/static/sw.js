@@ -1,5 +1,5 @@
-/* VRPossible PWA Service Worker - caches static shell only; never caches /api/ or media streams. */
-const CACHE_NAME = "vrpossible-shell-v1";
+/* VRPossible PWA Service Worker - network-first for static assets; never caches /api/ or media streams. */
+const CACHE_NAME = "vrpossible-shell-v2";
 const SHELL_ASSETS = [
   "/",
   "/static/css/app.css",
@@ -32,19 +32,17 @@ self.addEventListener("fetch", (event) => {
   if (url.pathname.startsWith("/api/") || req.headers.has("range")) return;
 
   if (url.pathname.startsWith("/static/")) {
+    // Network-first so container/version upgrades take effect immediately without clearing site data
     event.respondWith(
-      caches.match(req).then((cached) => {
-        const net = fetch(req)
-          .then((resp) => {
-            if (resp.ok) {
-              const copy = resp.clone();
-              caches.open(CACHE_NAME).then((c) => c.put(req, copy)).catch(() => {});
-            }
-            return resp;
-          })
-          .catch(() => cached);
-        return cached || net;
-      })
+      fetch(req)
+        .then((resp) => {
+          if (resp.ok) {
+            const copy = resp.clone();
+            caches.open(CACHE_NAME).then((c) => c.put(req, copy)).catch(() => {});
+          }
+          return resp;
+        })
+        .catch(() => caches.match(req))
     );
   }
 });
