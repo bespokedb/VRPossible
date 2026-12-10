@@ -6,7 +6,7 @@ services:
     container_name: vrpossible
     restart: unless-stopped
     ports:
-      # Primary HTTPS WebUI Port (TLS 1.2/1.3 ECDHE+AEAD, HSTS enabled)
+      # Primary HTTPS WebUI Port (Post-Quantum TLS 1.3 ML-KEM + 256-bit AEAD, HSTS enabled)
       - "8443:443"
       # HTTP WebUI Port - 100% off by default; only needed if TRAEFIK_ENABLED=true or during ephemeral LE HTTP-01
       - "8080:80"

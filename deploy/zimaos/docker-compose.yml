@@ -68,7 +68,7 @@ services:
       ports:
         - container: "443"
           description:
-            en_us: "HTTPS WebUI Port (TLS 1.2/1.3 ECDHE+AEAD, HSTS enabled)"
+            en_us: "HTTPS WebUI Port (Post-Quantum TLS 1.3 ML-KEM + 256-bit AEAD, HSTS enabled)"
         - container: "80"
           description:
             en_us: "Disabled (100% off) by default. Only needed if TRAEFIK_ENABLED=true or during ephemeral Let's Encrypt HTTP-01"

@@ -8,7 +8,7 @@ All optional environment variables default to blank and seed initial configurati
 | :--- | :--- | :--- |
 | `PLATFORM` | `generic` | Host platform label (`unraid`, `truenas`, `zimaos`, `generic`) |
 | `PUID` / `PGID` / `UMASK` | `99` / `100` / `0022` | Runtime user, group, and umask applied by `docker/entrypoint.sh` |
-| `FRONTEND_HTTPS_PORT` | `443` | Internal HTTPS listen port (TLS 1.2/1.3, ECDHE + AEAD, HSTS enabled) |
+| `FRONTEND_HTTPS_PORT` | `443` | Internal HTTPS listen port (Post-Quantum TLS 1.3 ML-KEM + 256-bit AEAD, HSTS enabled) |
 | `HTTP_PORT` | `80` | Internal HTTP port - **100% off** unless `TRAEFIK_ENABLED=true` / `TLS_MODE=traefik` (`certbot --standalone` binds ephemerally only during HTTP-01) |
 | `TRAEFIK_ENABLED` | `false` | Set `true` only when Traefik terminates TLS and proxies to port 80 |
 | `MEDIA_SERVER` | *(blank)* | Media server type: `Emby` or `Jellyfin` |
@@ -32,4 +32,4 @@ All optional environment variables default to blank and seed initial configurati
 Authentication (`media_server`, `local_sqlite`, or `pin`) is configured through the in-app Auth Setup Wizard and stored in `/config/vrpossible.db` (`0600`). To recover from a forgotten admin password or PIN, manually add the environment variable `RESET_AUTH=true` (intentionally omitted from all default templates) and restart the container once.
 
 > [!CAUTION]
-> **DESTRUCTIVE ON EVERY RESTART:** Leaving `RESET_AUTH=true` set will **permanently wipe all local SQLite users, PINs, and active sessions on every container restart**. Remove `RESET_AUTH` immediately after recovering access.
+> **DESTRUCTIVE ON EVERY RESTART:** Leaving `RESET_AUTH=true` set will **permanently wipe all local SQLite users, PINs, and active sessions on every container restart**. Remove `RESET_AUTH` immediately after regaining access.

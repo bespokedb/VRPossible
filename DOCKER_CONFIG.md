@@ -23,7 +23,7 @@ All optional environment variables default to blank and seed initial configurati
 
 | Type | Setting / Key | Default | Required | Description |
 | :--- | :--- | :--- | :---: | :--- |
-| **Port** | `443/tcp` (`HTTPS WebUI Port`) | `8443` (bridge) / `443` (`br0`/`br1`) | Yes | Primary HTTPS WebUI & streaming port (TLS 1.2/1.3 ECDHE+AEAD, HSTS enabled) |
+| **Port** | `443/tcp` (`HTTPS WebUI Port`) | `8443` (bridge) / `443` (`br0`/`br1`) | Yes | Primary HTTPS WebUI & streaming port (Post-Quantum TLS 1.3 ML-KEM + 256-bit AEAD, HSTS enabled) |
 | **Port** | `80/tcp` (`HTTP WebUI Port`) | `8080` *(unused by default)* | No | **100% off by default**; only bound when `TRAEFIK_ENABLED=true` / `TLS_MODE=traefik` (or ephemerally by `certbot --standalone` during HTTP-01) |
 | **Volume** | `/config` | Unraid: `/mnt/user/appdata/vrpossible` • TrueNAS: `/mnt/<pool>/apps/vrpossible/config` • ZimaOS: `/DATA/AppData/vrpossible/config` | Yes | Persistent `settings.json` and TLS certificates (`rw`) |
 | **Volume** | `/media` | Unraid: `/mnt/user/` • TrueNAS: `/mnt/<pool>/media` • ZimaOS: `/media/ZimaOS-HD/Media/Movies` | No | Local VR media, `.nfo`, and `.bif` files (`ro`) |

@@ -41,7 +41,7 @@ Installed into an isolated `/opt/venv` on `python:3.12-slim` from [`requirements
 | Package | Version Constraint | License | Purpose |
 | :--- | :--- | :--- | :--- |
 | `fastapi` | `>=0.115.0,<1.0` | MIT | REST API, static file serving, HTTP middleware & HSTS headers |
-| `uvicorn[standard]` | `>=0.34.0,<1.0` | BSD-3-Clause | ASGI HTTPS server with hardened TLS 1.2/1.3 `SSLContext` |
+| `uvicorn[standard]` | `>=0.34.0,<1.0` | BSD-3-Clause | ASGI HTTPS server with Post-Quantum TLS 1.3-only `SSLContext` |
 | `httpx` | `>=0.28.0,<1.0` | BSD-3-Clause | Async HTTP client for Emby/Jellyfin and optional DigitalOcean API |
 | `aiofiles` | `>=24.1.0,<25.0` | Apache-2.0 | Async file I/O for local media streaming |
 | `cryptography` | `>=43.0.0` | Apache-2.0 / BSD | Local Root CA generation, SAN leaf signing, and custom PEM validation |
