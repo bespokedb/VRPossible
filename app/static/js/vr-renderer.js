@@ -593,11 +593,14 @@ export class VRRenderer {
 
       const baseSens = Number(this.profile?.dragSensitivity) || 0.22;
       const invert = this.profile?.invertDrag ? -1 : 1;
-      const touchBoost = e.pointerType === "touch" ? 1.35 : 1.0;
-      const sens = baseSens * touchBoost * (this.fov / 75) * invert;
+      const touchScale = e.pointerType === "touch" ? 0.72 : 1.0;
+      const sens = baseSens * touchScale * (this.fov / 75) * invert;
       this.lon = this.startLon - dx * sens;
       this.lat = Math.max(-88, Math.min(88, this.startLat + dy * sens));
       this.cameraDirty = true;
+      if (this.dragMoved && this._hideTouchOverlay) {
+        this._hideTouchOverlay();
+      }
     });
 
     const endPointer = (e, cancelled = false) => {
@@ -611,7 +614,11 @@ export class VRRenderer {
       if (!this.isDragging) return;
       this.isDragging = false;
       if (!cancelled && !this.dragMoved) {
-        this.player.paused() ? this.player.play() : this.player.pause();
+        if (e.pointerType === "touch") {
+          if (this._toggleTouchOverlay) this._toggleTouchOverlay();
+        } else {
+          this.player.paused() ? this.player.play() : this.player.pause();
+        }
       }
       this.player.userActive(true);
     };
@@ -644,6 +651,109 @@ export class VRRenderer {
       this.copyFrame();
       this.startVideoFrameLoop();
     });
+    this._initTouchOverlay();
+  }
+
+  _initTouchOverlay() {
+    const host = this.player.el();
+    if (!host) return;
+
+    const overlay = document.createElement("div");
+    overlay.className = "vr-touch-overlay";
+    overlay.setAttribute("role", "group");
+    overlay.setAttribute("aria-label", "Playback controls");
+    overlay.setAttribute("aria-hidden", "true");
+    overlay.inert = true;
+
+    const makeBtn = (className, label, svgHtml) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `vr-touch-btn ${className}`;
+      btn.setAttribute("aria-label", label);
+      btn.innerHTML = svgHtml;
+      return btn;
+    };
+
+    const backBtn = makeBtn(
+      "vr-touch-skip",
+      "Rewind 10 seconds",
+      '<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 17l-5-5 5-5"/><path d="M18 17l-5-5 5-5"/></svg><span>10</span>'
+    );
+    const playPauseBtn = makeBtn("vr-touch-play", "Play or pause", "");
+    const fwdBtn = makeBtn(
+      "vr-touch-skip",
+      "Forward 10 seconds",
+      '<span>10</span><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 17l5-5-5-5"/><path d="M13 17l5-5-5-5"/></svg>'
+    );
+
+    const syncPlayIcon = () => {
+      const paused = this.player.paused();
+      playPauseBtn.setAttribute("aria-label", paused ? "Play" : "Pause");
+      playPauseBtn.innerHTML = paused
+        ? '<svg viewBox="0 0 24 24" width="32" height="32" fill="currentColor" aria-hidden="true"><polygon points="6,4 20,12 6,20"/></svg>'
+        : '<svg viewBox="0 0 24 24" width="32" height="32" fill="currentColor" aria-hidden="true"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>';
+    };
+
+    let hideTimer = null;
+    const hide = () => {
+      clearTimeout(hideTimer);
+      hideTimer = null;
+      overlay.classList.remove("visible");
+      overlay.setAttribute("aria-hidden", "true");
+      overlay.inert = true;
+    };
+    const show = () => {
+      syncPlayIcon();
+      overlay.inert = false;
+      overlay.setAttribute("aria-hidden", "false");
+      overlay.classList.add("visible");
+      clearTimeout(hideTimer);
+      hideTimer = setTimeout(hide, 3500);
+    };
+    const toggle = () => {
+      if (overlay.classList.contains("visible")) {
+        hide();
+      } else {
+        show();
+      }
+    };
+
+    this._hideTouchOverlay = hide;
+    this._toggleTouchOverlay = toggle;
+
+    // Prevent clicks on overlay buttons from bubbling to canvas/Video.js
+    overlay.addEventListener("pointerdown", (e) => e.stopPropagation());
+    overlay.addEventListener("click", (e) => e.stopPropagation());
+
+    backBtn.addEventListener("click", () => {
+      const target = Math.max(0, (this.player.currentTime() || 0) - 10);
+      this.player.currentTime(target);
+      show();
+    });
+    playPauseBtn.addEventListener("click", () => {
+      if (this.player.paused()) {
+        this.player.play().catch(() => {});
+      } else {
+        this.player.pause();
+      }
+      show();
+    });
+    fwdBtn.addEventListener("click", () => {
+      const dur = this.player.duration();
+      const maxT = Number.isFinite(dur) ? dur : Infinity;
+      const target = Math.min(maxT, (this.player.currentTime() || 0) + 10);
+      this.player.currentTime(target);
+      show();
+    });
+
+    this.player.on("play", syncPlayIcon);
+    this.player.on("pause", syncPlayIcon);
+    syncPlayIcon();
+
+    overlay.appendChild(backBtn);
+    overlay.appendChild(playPauseBtn);
+    overlay.appendChild(fwdBtn);
+    host.appendChild(overlay);
   }
 
   _pollGamepad() {
