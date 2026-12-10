@@ -132,6 +132,10 @@
         🎬 Theater
       </button>
 
+      <button type="button" class="action-btn" id="bufferBtn" data-toolbar-item="buffer" aria-haspopup="dialog" title="Playback Buffer Target (0–30s) to reduce stutter">
+        📶 Buffer: 5s
+      </button>
+
       <button type="button" class="action-btn autoplay-btn" id="autoplayBtn" data-toolbar-item="autoplay" aria-pressed="false" title="Auto-Play: Automatically start playback when opening a video (sticky)">
         ▶️ Auto-Play: Off
       </button>
@@ -447,6 +451,27 @@
         <button type="submit" class="browse-btn">Save &amp; Apply Custom Profile</button>
       </div>
     </form>
+  </dialog>
+
+  <!-- Playback Buffer Target Dialog (0-30s, default 5s) -->
+  <dialog class="vr-modal vr-modal-sm" id="bufferDialog" closedby="any" aria-labelledby="bufferDialogTitle">
+    <div class="modal-header">
+      <h2 id="bufferDialogTitle">📶 Playback Buffer Target</h2>
+      <button type="button" class="icon-btn" data-close-dialog="bufferDialog" aria-label="Close">✕</button>
+    </div>
+    <div class="modal-body">
+      <p class="muted-note">
+        Pre-buffers this many seconds ahead on start, seek, or stall before resuming playback to reduce stutter on mobile and Wi-Fi connections. Set to <code>0s</code> to disable.
+      </p>
+      <label class="field" style="margin-top: 10px;">
+        <span>Buffer Ahead: <strong id="bufferValueLabel">5s</strong></span>
+        <input type="range" id="bufferRangeInput" min="0" max="30" step="1" value="5" />
+      </label>
+      <div class="modal-footer">
+        <button type="button" class="action-btn" id="bufferResetBtn">Reset (5s)</button>
+        <button type="button" class="browse-btn" data-close-dialog="bufferDialog">Done</button>
+      </div>
+    </div>
   </dialog>
 
   <!-- HEVC hardware decode warning -->
