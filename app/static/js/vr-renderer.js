@@ -231,7 +231,15 @@ export class VRRenderer {
 
   _useDirectRaw() {
     if (!this.profile) return false;
-    return this.profile.uploadMode === "raw" || Number(this.profile.maxEyeRes) === 0 || this.xrActive;
+    if (this.xrActive) return true;
+    const wantsRaw = this.profile.uploadMode === "raw" || Number(this.profile.maxEyeRes) === 0;
+    if (!wantsRaw) return false;
+    const vid = this.getVideoEl();
+    const maxTex = this.renderer?.capabilities?.maxTextureSize || 4096;
+    if (vid && vid.videoWidth && (vid.videoWidth > maxTex || vid.videoHeight > maxTex)) {
+      return false;
+    }
+    return true;
   }
 
   copyFrame() {
@@ -436,10 +444,12 @@ export class VRRenderer {
       this.scene.add(this.xrLeftMesh);
       this.scene.add(this.xrRightMesh);
     } else {
+      const useRaw = this._useDirectRaw();
+      this._lastGeometryRaw = useRaw;
       const geom = this._buildProjectionGeometry(
         this.projection,
         this.eye === "right",
-        this._useDirectRaw()
+        useRaw
       );
       if (this.projection === "FLAT_CROP") this.recenter();
       this.sphereMesh = new THREE.Mesh(geom, this.material);
@@ -593,7 +603,7 @@ export class VRRenderer {
 
       const baseSens = Number(this.profile?.dragSensitivity) || 0.22;
       const invert = this.profile?.invertDrag ? -1 : 1;
-      const touchScale = e.pointerType === "touch" ? 0.72 : 1.0;
+      const touchScale = e.pointerType === "touch" ? 0.65 : 1.0;
       const sens = baseSens * touchScale * (this.fov / 75) * invert;
       this.lon = this.startLon - dx * sens;
       this.lat = Math.max(-88, Math.min(88, this.startLat + dy * sens));
@@ -614,7 +624,8 @@ export class VRRenderer {
       if (!this.isDragging) return;
       this.isDragging = false;
       if (!cancelled && !this.dragMoved) {
-        if (e.pointerType === "touch") {
+        const isCoarse = window.matchMedia("(hover: none), (pointer: coarse)").matches;
+        if (e.pointerType === "touch" || isCoarse) {
           if (this._toggleTouchOverlay) this._toggleTouchOverlay();
         } else {
           this.player.paused() ? this.player.play() : this.player.pause();
@@ -625,6 +636,14 @@ export class VRRenderer {
 
     c.addEventListener("pointerup", (e) => endPointer(e, false));
     c.addEventListener("pointercancel", (e) => endPointer(e, true));
+    c.addEventListener(
+      "click",
+      (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+      },
+      true
+    );
 
     c.addEventListener("dblclick", () => {
       this.player.isFullscreen() ? this.player.exitFullscreen() : this.player.requestFullscreen();
@@ -647,6 +666,11 @@ export class VRRenderer {
     window.addEventListener("resize", () => this.resize());
     this.player.on("fullscreenchange", () => setTimeout(() => this.resize(), 60));
     this.player.on("seeked", () => this.copyFrame());
+    this.player.on("loadedmetadata", () => {
+      if (this._lastGeometryRaw !== this._useDirectRaw()) {
+        this.updateGeometry(false);
+      }
+    });
     this.player.on("loadeddata", () => {
       this.copyFrame();
       this.startVideoFrameLoop();
