@@ -5,10 +5,10 @@
   --bg-root: #0f0f12;
   --bg-surface: #18181d;
   --bg-elevated: #23232c;
-  --border-subtle: #2e2e3b;
-  --border-strong: #444456;
+  --border-subtle: #3a3a4b;
+  --border-strong: #5c5c72;
   --text-primary: #f2f2f6;
-  --text-muted: #9c9cae;
+  --text-muted: #a6a6b8;
   --ok-green: #7ce38b;
   --danger-red: #ff6b6b;
 }
@@ -56,6 +56,11 @@ body {
 ::selection {
   background: var(--brand-amber);
   color: #111;
+}
+
+::placeholder {
+  color: var(--text-muted);
+  opacity: 0.85;
 }
 
 .hidden {
@@ -1908,5 +1913,159 @@ body.theater-mode .exit-theater-btn:focus-visible {
 
   .media-grid {
     grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  }
+}
+
+/* Docked 3-Panel Browser Layout (Meta Quest / Wide Screens) */
+.workspace-shell {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.side-panel {
+  display: none;
+}
+
+body.vr-side-panels .workspace-shell {
+  flex-direction: row;
+  align-items: stretch;
+  overflow: hidden;
+}
+
+body.vr-side-panels .side-panel {
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-surface);
+  border-color: var(--border-subtle);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+body.vr-side-panels .side-panel-left {
+  width: clamp(290px, 24vw, 390px);
+  border-right: 1px solid var(--border-subtle);
+}
+
+body.vr-side-panels .side-panel-right {
+  width: clamp(250px, 20vw, 340px);
+  border-left: 1px solid var(--border-subtle);
+  padding: 14px;
+  gap: 14px;
+  overflow-y: auto;
+}
+
+body.vr-side-panels .side-panel-left .Drawer-sheet {
+  width: 100%;
+  max-width: 100%;
+  height: 100%;
+  border-right: none;
+  box-shadow: none;
+}
+
+body.vr-side-panels .side-panel-left .media-grid {
+  grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
+  gap: 10px;
+}
+
+body.vr-side-panels .stage {
+  flex: 1;
+  min-width: 0;
+  padding: 14px 16px 18px;
+}
+
+body.vr-side-panels .player-wrapper {
+  width: 100% !important;
+  height: auto !important;
+  aspect-ratio: 16 / 9;
+  max-height: calc(100dvh - 140px);
+}
+
+.side-panel-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  padding: 12px;
+}
+
+.side-panel-heading {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--brand-amber);
+}
+
+.side-enter-vr-btn {
+  width: 100%;
+  justify-content: center;
+  padding: 11px 14px;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.side-format-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.side-format-grid .action-btn.active {
+  background: rgba(255, 174, 0, 0.22);
+  border-color: var(--brand-amber);
+  color: #fff;
+}
+
+.side-quick-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.side-quick-actions .action-btn {
+  flex: 1;
+  justify-content: center;
+}
+
+.side-panel-empty {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+
+body.vr-side-panels .side-panel-right .media-details-panel {
+  width: 100%;
+  padding: 0;
+  border: none;
+  background: transparent;
+}
+
+body.vr-side-panels .side-panel-right .chapters-strip {
+  flex-direction: column;
+  overflow-x: visible;
+}
+
+body.vr-side-panels .side-panel-right .chapter-card {
+  flex: 0 0 auto;
+  width: 100%;
+}
+
+body.theater-mode.vr-side-panels .side-panel {
+  display: none;
+}
+
+#sidePanelsBtn[aria-pressed="true"] {
+  background: rgba(255, 174, 0, 0.22);
+  border-color: var(--brand-amber);
+  color: #fff;
+}
+
+@media (max-width: 960px) {
+  body.vr-side-panels .side-panel {
+    display: none;
   }
 }

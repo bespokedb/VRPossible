@@ -144,6 +144,10 @@
         🕵️ Incognito: Off
       </button>
 
+      <button type="button" class="action-btn" id="sidePanelsBtn" aria-pressed="false" title="Toggle Docked 3-Panel Layout (Library + Player + Controls)">
+        🪟 Side Panels
+      </button>
+
       <button type="button" class="action-btn hidden" id="enterVrBtn" title="Opt-In Stereoscopic WebXR Headset Mode">
         🥽 Enter VR
       </button>
@@ -165,8 +169,12 @@
     <strong>⚠️ RESET_AUTH=true is active:</strong> Authentication was wiped on startup. Remove <code>RESET_AUTH</code> from your Docker environment variables and restart, or all accounts/PINs will be wiped again on next restart.
   </div>
 
-  <!-- Centered Player Stage -->
-  <main class="stage" id="mainStage" tabindex="-1">
+  <!-- Workspace Shell (switches to 3-panel docked layout when Side Panels mode is enabled) -->
+  <div class="workspace-shell" id="workspaceShell">
+    <aside class="side-panel side-panel-left" id="leftSidePanel" aria-label="Docked Media Library"></aside>
+
+    <!-- Centered Player Stage -->
+    <main class="stage" id="mainStage" tabindex="-1">
     <h1 class="sr-only">VRPossible - Universal Browser VR Video Player</h1>
     <!-- Title Bar Above Video Frame (populated from NFO / Emby / Jellyfin) -->
     <div class="media-title-bar hidden" id="mediaTitleBar">
@@ -233,7 +241,31 @@
         <a href="/accessibility">Accessibility</a>
       </nav>
     </footer>
-  </main>
+    </main>
+
+    <aside class="side-panel side-panel-right" id="rightSidePanel" aria-label="VR Controls and Video Details">
+      <div class="side-panel-section">
+        <div class="side-panel-heading">VR &amp; Playback</div>
+        <button type="button" class="browse-btn side-enter-vr-btn hidden" id="sideEnterVrBtn">🥽 Enter VR Headset Mode</button>
+        <div class="side-format-grid" id="sideFormatGrid" role="group" aria-label="Quick VR Format">
+          <button type="button" class="action-btn btn-sm" data-side-proj="180_SBS">180° SBS</button>
+          <button type="button" class="action-btn btn-sm" data-side-proj="FISHEYE_180_SBS">Fisheye 180°</button>
+          <button type="button" class="action-btn btn-sm" data-side-proj="FISHEYE_190_SBS">Fisheye 190°</button>
+          <button type="button" class="action-btn btn-sm" data-side-proj="FISHEYE_200_SBS">Fisheye 200°</button>
+          <button type="button" class="action-btn btn-sm" data-side-proj="360_SBS">360° SBS</button>
+          <button type="button" class="action-btn btn-sm" data-side-proj="FLAT_CROP">Flat 2D</button>
+        </div>
+        <div class="side-quick-actions">
+          <button type="button" class="action-btn btn-sm" id="sideRecenterBtn">🎯 Recenter</button>
+          <button type="button" class="action-btn btn-sm" id="sideUnloadBtn">⏏️ Unload</button>
+        </div>
+      </div>
+      <div class="side-panel-section side-panel-details" id="rightPanelDetailsSlot">
+        <div class="side-panel-heading">Now Playing Details</div>
+        <p class="side-panel-empty" id="rightPanelEmptyNote">Select a video from the Library panel on the left to inspect details, actors, and chapters.</p>
+      </div>
+    </aside>
+  </div>
 
   <!-- Modal: Features & Keyboard Shortcuts -->
   <dialog class="vr-modal" id="featuresDialog" closedby="any" aria-labelledby="featuresTitle">

@@ -60,6 +60,8 @@ export class LibraryUI {
     this.serverTotal = 0;
     this.localPath = "";
     this.loadedOnce = false;
+    this.docked = false;
+    this.leftSidePanel = document.getElementById("leftSidePanel");
 
     this._initDrawerMechanics();
     this._bindControls();
@@ -174,7 +176,29 @@ export class LibraryUI {
     });
   }
 
+  async setDocked(docked) {
+    const next = Boolean(docked) && Boolean(this.leftSidePanel);
+    if (this.docked === next) return;
+    this.docked = next;
+
+    if (this.docked) {
+      if (this.drawer.open) this.drawer.close();
+      this.leftSidePanel.appendChild(this.sheet);
+      this.closeBtn.classList.add("hidden");
+      this.openBtn.setAttribute("aria-expanded", "true");
+      if (!this.loadedOnce) {
+        this.loadedOnce = true;
+        await this.refreshActiveTab();
+      }
+    } else {
+      this.scroller.appendChild(this.sheet);
+      this.closeBtn.classList.remove("hidden");
+      this.openBtn.setAttribute("aria-expanded", "false");
+    }
+  }
+
   async open() {
+    if (this.docked) return;
     if (this.drawer.open) return;
     this.drawer.showModal();
 
@@ -191,11 +215,13 @@ export class LibraryUI {
   }
 
   close() {
+    if (this.docked) return;
     if (!this.drawer.open) return;
     this.scroller.scrollTo({ left: this.scroller.offsetWidth, behavior: "auto" });
   }
 
   toggle() {
+    if (this.docked) return;
     if (this.drawer.open) {
       this.close();
     } else {

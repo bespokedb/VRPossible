@@ -509,7 +509,7 @@ paths:
   /api/library/server/image/{item_id}:
     get:
       tags: [library]
-      summary: Primary poster image proxy from Emby/Jellyfin
+      summary: Image proxy from Emby/Jellyfin (Primary poster, Logo, Thumb, or Backdrop)
       security: [{ SessionCookie: [] }]
       parameters:
         - name: item_id
@@ -519,6 +519,9 @@ paths:
         - name: maxWidth
           in: query
           schema: { type: integer, default: 480, minimum: 64, maximum: 1920 }
+        - name: imageType
+          in: query
+          schema: { type: string, enum: [Primary, Logo, Thumb, Backdrop], default: Primary }
       responses:
         "200":
           description: Poster image
