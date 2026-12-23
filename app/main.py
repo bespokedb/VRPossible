@@ -114,7 +114,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             requires_admin = False
             if path.startswith("/api/library/server/"):
                 requires_auth = True
-            elif path.startswith("/api/library/local/") or path.startswith("/api/library/favorites"):
+            elif (
+                path.startswith("/api/library/local/")
+                or path.startswith("/api/library/favorites")
+                or path.startswith("/api/library/resume")
+            ):
                 requires_auth = cfg.auth_mode != "media_server" or cfg.auth_protect_local_media
             elif path in {"/api/system/settings", "/api/system/network", "/api/system/network/test"} or path.startswith(
                 "/api/wizard/"
@@ -146,9 +150,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             path.startswith("/api/auth/")
             or path.startswith("/api/wizard/")
             or path.startswith("/api/library/favorites")
+            or path.startswith("/api/library/resume")
             or (path.startswith("/api/system/") and path != "/api/system/standalone/download")
         ):
             response.headers.setdefault("Cache-Control", "no-store")
+        elif path.startswith("/static/js/") or path.startswith("/static/css/"):
+            response.headers["Cache-Control"] = "no-cache"
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
         response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")

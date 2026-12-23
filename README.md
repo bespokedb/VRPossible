@@ -50,8 +50,8 @@ VRPossible replaces single-device assumptions with a persistent **Hardware Profi
 | **Dedicated GPU (RTX / Radeon / Arc A·B·C)** | NVIDIA RTX, AMD Radeon, Intel Arc A/B/C | Direct GPU `VideoTexture` (unscaled), `2.0x` DPR, `96×64` mesh, AA on |
 | **Post-Arc On-Die iGPU** | Intel 12th Gen+ / Core Ultra / AMD RDNA | Single-Eye Blit @ `2048px`, `1.5x` DPR, `64×48` mesh |
 | **Pre-Arc On-Die iGPU** | Intel ≤11th Gen / AMD Vega | Single-Eye Blit @ `1440px`, `1.0x` DPR, `48×32` mesh |
-| **VR Headset Browser** | Quest 3 / Vision Pro | Direct `VideoTexture`, `2880px`, surfaces opt-in `Enter VR` button |
-| **Mobile / Tablet** | Modern iOS / Android | Single-Eye Blit @ `1440px`, `1.25x` DPR |
+| **VR Headset Browser** | Quest 3 / Vision Pro | Direct `VideoTexture`, `2880px`, docked 3-panel browser layout & immersive WebXR theater HUD |
+| **Mobile / Tablet** | Modern iOS / Android | Single-Eye Blit @ `1440px`, `1.0x` DPR, 30 fps render cap |
 | **Maxed Out (Unthrottled / Raw)** | Workstation GPUs / benchmarking | Direct GPU `VideoTexture` (unscaled raw), `3.0x` DPR, `128×96` mesh, AA on |
 | **Custom...** | Power users | Tune upload mode, eye resolution, DPR, mesh segments, FOV, sensitivity & AA |
 
@@ -62,7 +62,7 @@ VRPossible replaces single-device assumptions with a persistent **Hardware Profi
 - **Equirectangular**: `180° SBS`, `180° TB`, `180° Mono`, `360° SBS`, `360° TB`, `360° Mono`
 - **Equidistant Fisheye**: `180° Fisheye (SBS)`, `190° Fisheye (SBS)`, `200° Fisheye (MKX200 / Canon RF5.2)`
 - **Flat 2D**: `Flat 2D (1 Eye Crop)` and `Flat 2D (Raw)`
-- **Opt-In WebXR**: Stereoscopic headset mode (`Enter VR`) is included but **disabled by default** - enable it in the Hardware Profile modal when desired.
+- **Stereoscopic WebXR Headset Mode (Meta Quest 3 / Vision)**: Enabled on `VR Headset Browser` and `Maxed Out` profiles (or via Custom Profile). Includes a docked 3-panel browser layout while browsing and a floating 3D theater HUD inside VR with movie title, actors, Emby/Jellyfin item or collection logo, addressable BIF hover-scrubbing, volume slider, favorite star, `0.25x–1.75x` thumbstick zoom, `±10s` thumbstick skip, and long-trigger camera angle rotation.
 - **Direct Play Only + HEVC Check**: Uses `MediaCapabilities` pre-flight detection to warn if a browser/OS lacks native HEVC hardware decoding (with a *"Don't show this again"* checkbox).
 - **Keyboard & Gamepad Controls**: `L` Library Drawer • `Space` Play/Pause • `←`/`→` Skip 10s (`Ctrl/Cmd` 30s) • `↑`/`↓` Volume • `W/A/S/D` Pan • `Wheel` Zoom • `R` Recenter • `X` Eye Left/Right • `C` Subtitles • `H` Theater Mode • `U` Unload Video • `F` Fullscreen • `M` Mute • `O` Open Local File • Gamepad sticks/triggers/buttons supported.
 

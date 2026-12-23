@@ -199,24 +199,38 @@ def parse_nfo(nfo_path: Path) -> dict[str, Any]:
     }
 
 
+RESOLUTION_TIERS: tuple[tuple[int, str], ...] = (
+    (7000, "8K"),
+    (5400, "6K"),
+    (4600, "5K"),
+    (3600, "4K"),
+    (2400, "2.5K"),
+    (1800, "1080p"),
+)
+
+FISHEYE_RULES: tuple[tuple[tuple[str, ...], str], ...] = (
+    (
+        ("mkx200", "mkx220", "vrca220", "rf52", "rf5.2", "fisheye200", "fisheye_200", "200_sbs", "200deg", "vr200", "f200"),
+        "FISHEYE_200_SBS",
+    ),
+    (
+        ("fisheye190", "fisheye_190", "190_sbs", "190deg", "vr190", "f190"),
+        "FISHEYE_190_SBS",
+    ),
+    (
+        ("fisheye180", "fisheye_180", "fisheye", "_f180", "f180_"),
+        "FISHEYE_180_SBS",
+    ),
+)
+
+
 def resolution_label(width: int, height: int) -> str:
     """Return human-readable VR/video resolution badge (e.g. 8K, 6K, 4K, 1080p)."""
     max_dim = max(width or 0, height or 0)
-    if max_dim >= 7000:
-        return "8K"
-    if max_dim >= 5400:
-        return "6K"
-    if max_dim >= 4600:
-        return "5K"
-    if max_dim >= 3600:
-        return "4K"
-    if max_dim >= 2400:
-        return "2.5K"
-    if max_dim >= 1800:
-        return "1080p"
-    if max_dim > 0:
-        return f"{height or width}p"
-    return ""
+    for threshold, label in RESOLUTION_TIERS:
+        if max_dim >= threshold:
+            return label
+    return f"{height or width}p" if max_dim > 0 else ""
 
 
 def detect_vr_projection(
@@ -229,12 +243,9 @@ def detect_vr_projection(
     lower = f"{filename} {stereo_mode}".lower()
 
     # 1. Fisheye projections (MKX200, Canon RF5.2, Equidistant Fisheye 180/190/200)
-    if any(tok in lower for tok in ("mkx200", "mkx220", "rf52", "fisheye200", "200_sbs", "200deg", "vr200")):
-        return "FISHEYE_200_SBS"
-    if any(tok in lower for tok in ("fisheye190", "190_sbs", "190deg", "vr190")):
-        return "FISHEYE_190_SBS"
-    if any(tok in lower for tok in ("fisheye180", "fisheye", "_f180", "f180_")):
-        return "FISHEYE_180_SBS"
+    for tokens, projection in FISHEYE_RULES:
+        if any(tok in lower for tok in tokens):
+            return projection
 
     is_tb = bool(
         re.search(r"(^|[._\-\s\[])(tb|ou|overunder|topbottom|3dv|tab|half_tb|full_tb)($|[._\-\s\]])", lower)
