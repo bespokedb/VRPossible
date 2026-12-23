@@ -25,6 +25,7 @@ const INCOGNITO_KEY = "vrpossible_incognito_mode";
 const AUTOPLAY_KEY = "vrpossible_autoplay_mode";
 const BUFFER_SECONDS_KEY = "vrpossible_buffer_seconds";
 const TOOLBAR_LAYOUT_KEY = "vrpossible_toolbar_layout_v1";
+const SIDE_PANELS_KEY = "vrpossible_side_panels";
 
 const DEFAULT_TOOLBAR_ITEMS = [
   { id: "local_file", label: "📂 Local File", enabled: true },
@@ -78,6 +79,13 @@ const bufferValueLabel = document.getElementById("bufferValueLabel");
 const bufferResetBtn = document.getElementById("bufferResetBtn");
 const autoplayBtn = document.getElementById("autoplayBtn");
 const incognitoBtn = document.getElementById("incognitoBtn");
+const sidePanelsBtn = document.getElementById("sidePanelsBtn");
+const sideEnterVrBtn = document.getElementById("sideEnterVrBtn");
+const sideFormatGrid = document.getElementById("sideFormatGrid");
+const sideRecenterBtn = document.getElementById("sideRecenterBtn");
+const sideUnloadBtn = document.getElementById("sideUnloadBtn");
+const rightPanelDetailsSlot = document.getElementById("rightPanelDetailsSlot");
+const rightPanelEmptyNote = document.getElementById("rightPanelEmptyNote");
 const enterVrBtn = document.getElementById("enterVrBtn");
 const statsBadge = document.getElementById("statsBadge");
 const emptyState = document.getElementById("emptyState");
@@ -167,6 +175,15 @@ const vr = new VRRenderer(player, {
     const label = projectionSelect.options[projectionSelect.selectedIndex]?.text || projectionSelect.value;
     const eyeLabel = vr.eye === "right" ? "Right" : "Left";
     vr.showToast(`${label} • ${eyeLabel} Eye`);
+  },
+  getBifFrameUrl: (seconds) => (typeof bifScrub !== "undefined" ? bifScrub.getBifFrameUrl(seconds) : null),
+  getTitle: () => activeMediaItem?.title || activeMediaItem?.filename || "",
+  getActors: () => (Array.isArray(activeMediaItem?.actors) ? activeMediaItem.actors.filter(Boolean) : []),
+  getLogoUrl: () => activeMediaItem?.logo_url || "",
+  isFavorite: () => Boolean(activeMediaItem && typeof libraryUI !== "undefined" && libraryUI.isFavorite(activeMediaItem)),
+  toggleFavorite: async () => {
+    if (!activeMediaItem || typeof libraryUI === "undefined") return false;
+    return await libraryUI.toggleFavorite(activeMediaItem);
   },
 });
 
@@ -498,13 +515,16 @@ async function updateWebXRButton(profile) {
   const optIn = Boolean(profile?.enableWebXR);
   if (!optIn || !navigator.xr) {
     enterVrBtn.classList.add("hidden");
+    if (sideEnterVrBtn) sideEnterVrBtn.classList.add("hidden");
     return;
   }
   try {
     const supported = await navigator.xr.isSessionSupported("immersive-vr");
     enterVrBtn.classList.toggle("hidden", !supported);
+    if (sideEnterVrBtn) sideEnterVrBtn.classList.toggle("hidden", !supported);
   } catch (_) {
     enterVrBtn.classList.add("hidden");
+    if (sideEnterVrBtn) sideEnterVrBtn.classList.add("hidden");
   }
 }
 
@@ -686,8 +706,32 @@ incognitoBtn.addEventListener("click", () => {
   );
 });
 
+let lastResumeSaveAt = 0;
+
 async function sendPlaybackReport(event) {
   if (incognitoMode || !activeMediaItem) return;
+  const pos = Number(player.currentTime()) || 0;
+  const dur = Number(player.duration()) || activeMediaItem.duration_seconds || 0;
+  if (pos >= 5) {
+    activeMediaItem.resume_seconds = pos;
+  }
+  const now = performance.now();
+  const shouldSaveResume = event === "stop" || now - lastResumeSaveAt >= 1500;
+  if (activeMediaItem.id && shouldSaveResume) {
+    lastResumeSaveAt = now;
+    try {
+      await fetch("/api/library/resume", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          item_id: activeMediaItem.id,
+          position_seconds: pos,
+          duration_seconds: dur,
+          incognito: incognitoMode,
+        }),
+      });
+    } catch (_) {}
+  }
   if (activeMediaItem.source !== "emby" && activeMediaItem.source !== "jellyfin") return;
   try {
     await fetch("/api/library/server/playback", {
@@ -696,7 +740,7 @@ async function sendPlaybackReport(event) {
       body: JSON.stringify({
         item_id: activeMediaItem.id,
         event,
-        position_seconds: player.currentTime() || 0,
+        position_seconds: pos,
         is_paused: player.paused(),
         incognito: incognitoMode,
       }),
@@ -716,21 +760,20 @@ function stopProgressReporting(sendStop = true) {
 
 function startProgressReporting() {
   stopProgressReporting(false);
-  if (!activeMediaItem || (activeMediaItem.source !== "emby" && activeMediaItem.source !== "jellyfin")) {
-    return;
-  }
+  if (!activeMediaItem) return;
   sendPlaybackReport("start");
   progressTimer = setInterval(() => {
     if (!player.paused()) {
       sendPlaybackReport("progress");
     }
-  }, 15000);
+  }, 10000);
 }
 
 player.on("play", () => {
   if (!progressTimer) startProgressReporting();
 });
 player.on("pause", () => sendPlaybackReport("progress"));
+player.on("seeked", () => sendPlaybackReport("progress"));
 player.on("ended", () => stopProgressReporting(true));
 window.addEventListener("beforeunload", () => stopProgressReporting(true));
 
@@ -762,6 +805,7 @@ function renderMediaMetadata(item) {
   if (!item) {
     mediaTitleBar.classList.add("hidden");
     mediaDetailsPanel.classList.add("hidden");
+    if (rightPanelEmptyNote) rightPanelEmptyNote.classList.remove("hidden");
     return;
   }
 
@@ -859,6 +903,9 @@ function renderMediaMetadata(item) {
 
   const hasDetails = actors.length > 0 || Boolean(overview) || chapters.length > 0;
   mediaDetailsPanel.classList.toggle("hidden", !hasDetails);
+  if (rightPanelEmptyNote) {
+    rightPanelEmptyNote.classList.toggle("hidden", hasDetails);
+  }
 }
 
 async function loadRemoteOrMountItem(item, options = {}) {
@@ -878,6 +925,7 @@ async function loadRemoteOrMountItem(item, options = {}) {
 
   const proj = item.projection || guessLocalProjection(item.filename || "");
   projectionSelect.value = proj;
+  syncSideFormatButtons();
   vr.setProjection(proj, false);
   bifScrub.loadForItem(item);
   loadSubtitlesForItem(item);
@@ -1501,9 +1549,78 @@ if (resetToolbarPickerBtn) {
 applyToolbarLayout();
 renderToolbarPicker();
 
+/* Docked 3-Panel Layout (auto-enabled on VR headset browsers, toggleable on desktop) */
+function syncSideFormatButtons() {
+  if (!sideFormatGrid) return;
+  const active = projectionSelect.value;
+  sideFormatGrid.querySelectorAll("[data-side-proj]").forEach((btn) => {
+    const isActive = btn.dataset.sideProj === active;
+    btn.classList.toggle("active", isActive);
+    btn.setAttribute("aria-pressed", String(isActive));
+  });
+}
+
+function setSidePanelsEnabled(enabled, persist = true) {
+  const allow = Boolean(enabled) && window.innerWidth > 960;
+  document.body.classList.toggle("vr-side-panels", allow);
+  if (sidePanelsBtn) sidePanelsBtn.setAttribute("aria-pressed", String(allow));
+  if (persist) {
+    try {
+      localStorage.setItem(SIDE_PANELS_KEY, allow ? "true" : "false");
+    } catch (_) {}
+  }
+  libraryUI.setDocked(allow);
+  if (allow && rightPanelDetailsSlot) {
+    rightPanelDetailsSlot.appendChild(mediaDetailsPanel);
+  } else if (playerWrapper.parentNode) {
+    playerWrapper.insertAdjacentElement("afterend", mediaDetailsPanel);
+  }
+  syncSideFormatButtons();
+  requestAnimationFrame(() => vr.resize());
+}
+
+if (sidePanelsBtn) {
+  sidePanelsBtn.addEventListener("click", () => {
+    setSidePanelsEnabled(!document.body.classList.contains("vr-side-panels"), true);
+    sidePanelsBtn.blur();
+  });
+}
+if (sideEnterVrBtn) {
+  sideEnterVrBtn.addEventListener("click", () => vr.enterWebXR());
+}
+if (sideFormatGrid) {
+  sideFormatGrid.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-side-proj]");
+    if (!btn) return;
+    const mode = btn.dataset.sideProj;
+    projectionSelect.value = mode;
+    vr.setProjection(mode, true);
+    bifScrub.setProjection(mode);
+    syncSideFormatButtons();
+  });
+}
+projectionSelect.addEventListener("change", syncSideFormatButtons);
+if (sideRecenterBtn) {
+  sideRecenterBtn.addEventListener("click", () => {
+    vr.recenter();
+    vr.showToast("Camera Recentered");
+  });
+}
+if (sideUnloadBtn) {
+  sideUnloadBtn.addEventListener("click", () => unloadCurrentVideo());
+}
+
 applySelectedProfile(loadSavedProfileId(), false);
 applyMobileDefaultSize();
-refreshSystemStatus().then(() => authUI.refresh({ promptWarning: true }));
+refreshSystemStatus().then(() => {
+  authUI.refresh({ promptWarning: true });
+  const savedSide = localStorage.getItem(SIDE_PANELS_KEY);
+  const isHeadsetBrowser = /quest|oculus|pico|visionos/i.test(navigator.userAgent || "");
+  const startSidePanels = savedSide === null ? isHeadsetBrowser : savedSide === "true";
+  if (startSidePanels) {
+    setSidePanelsEnabled(true, false);
+  }
+});
 
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("/sw.js").catch(() => {});

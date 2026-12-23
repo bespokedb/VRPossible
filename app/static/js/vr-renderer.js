@@ -38,6 +38,7 @@ export class VRRenderer {
     this.frameDirty = false;
     this.decodedFrames = 0;
     this.lastFpsCheck = performance.now();
+    this.lastUploadMs = 0;
     this.currentVideoFps = 0;
     this.vfcBoundVideo = null;
 
@@ -67,9 +68,34 @@ export class VRRenderer {
     });
 
     this.sphereMesh = null;
+    this.xrDomeGroup = new THREE.Group();
+    this.scene.add(this.xrDomeGroup);
     this.xrLeftMesh = null;
     this.xrRightMesh = null;
     this.xrActive = false;
+    this.xrSession = null;
+    this.xrHud = null;
+    this.xrControllers = [];
+    this._xrPrevButtons = {};
+    this._xrStickCooldown = 0;
+    this.xrZoomFactor = 1.0;
+    this.xrDomeYaw = 0;
+    this.xrDomePitch = 0;
+    this._xrDragCtrl = null;
+    this._xrDragActive = false;
+    this._xrDragStartTime = 0;
+    this._xrDragStartYaw = 0;
+    this._xrDragStartPitch = 0;
+    this._xrDragBaseYaw = 0;
+    this._xrDragBasePitch = 0;
+    this._xrScrubCtrl = null;
+    this._xrScrubRatio = null;
+    this._xrVolCtrl = null;
+    this._xrBifCache = new Map();
+    this._xrBifInFlight = false;
+    this._xrBifLastFetchMs = 0;
+    this._xrBifLastGoodImg = null;
+    this._xrLogoCache = new Map();
 
     this._createRenderer(false);
     this._createOverlays();
@@ -117,7 +143,7 @@ export class VRRenderer {
     this.renderer = new THREE.WebGLRenderer({
       antialias: Boolean(antialias),
       alpha: false,
-      depth: false,
+      depth: true,
       stencil: false,
       powerPreference: "high-performance",
     });
@@ -231,8 +257,7 @@ export class VRRenderer {
 
   _useDirectRaw() {
     if (!this.profile) return false;
-    if (this.xrActive) return true;
-    const wantsRaw = this.profile.uploadMode === "raw" || Number(this.profile.maxEyeRes) === 0;
+    const wantsRaw = this.xrActive || this.profile.uploadMode === "raw" || Number(this.profile.maxEyeRes) === 0;
     if (!wantsRaw) return false;
     const vid = this.getVideoEl();
     const maxTex = this.renderer?.capabilities?.maxTextureSize || 4096;
@@ -245,7 +270,7 @@ export class VRRenderer {
   copyFrame() {
     const vid = this.getVideoEl();
     if (!vid || vid.readyState < 2 || !vid.videoWidth) return;
-    if (this.projection === "FLAT") return;
+    if (this.projection === "FLAT" && !this.xrActive) return;
 
     if (this._useDirectRaw()) {
       if (this.material.map !== this.directVideoTexture) {
@@ -265,6 +290,23 @@ export class VRRenderer {
 
     const vw = vid.videoWidth;
     const vh = vid.videoHeight;
+
+    // In WebXR when video exceeds GPU MAX_TEXTURE_SIZE, downscale full stereo frame into eyeCanvas
+    if (this.xrActive) {
+      const maxTex = this.renderer?.capabilities?.maxTextureSize || 4096;
+      const scale = Math.min(1, maxTex / Math.max(vw, vh));
+      const tw = Math.max(2, Math.round(vw * scale));
+      const th = Math.max(2, Math.round(vh * scale));
+      if (this.eyeCanvas.width !== tw || this.eyeCanvas.height !== th) {
+        this.eyeCanvas.width = tw;
+        this.eyeCanvas.height = th;
+      }
+      this.eyeCtx.drawImage(vid, 0, 0, vw, vh, 0, 0, tw, th);
+      this.canvasTexture.needsUpdate = true;
+      this.frameDirty = true;
+      return;
+    }
+
     const isSBS = this.projection.endsWith("_SBS") || this.projection === "FLAT_CROP";
     const isTB = this.projection.endsWith("_TB");
     const useRight = this.eye === "right";
@@ -298,7 +340,7 @@ export class VRRenderer {
    * Vertices lie on a spherical cap centered on -Z with half-angle = fovDeg / 2.
    */
   _buildFisheyeGeometry(fovDeg, useRightEye, isDirectRaw, segW, segH) {
-    const radius = 500;
+    const radius = 50;
     const maxTheta = THREE.MathUtils.degToRad(fovDeg * 0.5);
     const rings = Math.max(24, Math.round(segH * 0.75));
     const sectors = Math.max(36, segW);
@@ -356,10 +398,10 @@ export class VRRenderer {
     const segW = Number(this.profile?.meshWidth) || 64;
     const segH = Number(this.profile?.meshHeight) || 48;
 
-    if (mode === "FLAT_CROP") {
-      const geom = new THREE.PlaneBufferGeometry(320, 200, 1, 1);
-      geom.translate(0, 0, -220);
-      if (isDirectRaw) {
+    if (mode === "FLAT_CROP" || mode === "FLAT") {
+      const geom = new THREE.PlaneBufferGeometry(32, 20, 1, 1);
+      geom.translate(0, 0, -22);
+      if (isDirectRaw && mode === "FLAT_CROP") {
         const uvs = geom.attributes.uv;
         for (let i = 0; i < uvs.count; i++) {
           let u = uvs.getX(i);
@@ -385,7 +427,7 @@ export class VRRenderer {
     const is180 = mode.startsWith("180");
     const isSBS = mode.endsWith("_SBS");
     const isTB = mode.endsWith("_TB");
-    const radius = 500;
+    const radius = 50;
 
     const geom = is180
       ? new THREE.SphereBufferGeometry(radius, segW, segH, Math.PI, Math.PI, 0, Math.PI)
@@ -411,7 +453,7 @@ export class VRRenderer {
   _clearMeshes() {
     for (const key of ["sphereMesh", "xrLeftMesh", "xrRightMesh"]) {
       if (this[key]) {
-        this.scene.remove(this[key]);
+        if (this[key].parent) this[key].parent.remove(this[key]);
         this[key].geometry.dispose();
         this[key] = null;
       }
@@ -421,7 +463,7 @@ export class VRRenderer {
   updateGeometry(announce = false) {
     this._clearMeshes();
 
-    if (this.projection === "FLAT") {
+    if (this.projection === "FLAT" && !this.xrActive) {
       this.playerEl.classList.remove("vr-active");
       this.canvas.style.display = "none";
       this.compassBtn.style.display = "none";
@@ -431,18 +473,24 @@ export class VRRenderer {
 
     this.playerEl.classList.add("vr-active");
     this.canvas.style.display = "block";
-    this.compassBtn.style.display = this.projection === "FLAT_CROP" ? "none" : "flex";
+    this.compassBtn.style.display = this.projection === "FLAT_CROP" || this.projection === "FLAT" ? "none" : "flex";
 
     if (this.xrActive) {
       // Stereoscopic WebXR: Left mesh on XR layer 1, Right mesh on XR layer 2
-      const leftGeom = this._buildProjectionGeometry(this.projection, false, true);
-      const rightGeom = this._buildProjectionGeometry(this.projection, true, true);
+      const swapEyes = this.eye === "right";
+      const leftGeom = this._buildProjectionGeometry(this.projection, swapEyes, true);
+      const rightGeom = this._buildProjectionGeometry(this.projection, !swapEyes, true);
+      const zOffset = 50 - 50 / this.xrZoomFactor;
       this.xrLeftMesh = new THREE.Mesh(leftGeom, this.material);
       this.xrLeftMesh.layers.set(1);
+      this.xrLeftMesh.frustumCulled = false;
+      this.xrLeftMesh.position.z = zOffset;
       this.xrRightMesh = new THREE.Mesh(rightGeom, this.material);
       this.xrRightMesh.layers.set(2);
-      this.scene.add(this.xrLeftMesh);
-      this.scene.add(this.xrRightMesh);
+      this.xrRightMesh.frustumCulled = false;
+      this.xrRightMesh.position.z = zOffset;
+      this.xrDomeGroup.add(this.xrLeftMesh);
+      this.xrDomeGroup.add(this.xrRightMesh);
     } else {
       const useRaw = this._useDirectRaw();
       this._lastGeometryRaw = useRaw;
@@ -453,12 +501,15 @@ export class VRRenderer {
       );
       if (this.projection === "FLAT_CROP") this.recenter();
       this.sphereMesh = new THREE.Mesh(geom, this.material);
+      this.sphereMesh.frustumCulled = false;
       this.scene.add(this.sphereMesh);
     }
 
     this.copyFrame();
     this.cameraDirty = true;
-    this.renderer.render(this.scene, this.camera);
+    if (!this.xrActive) {
+      this.renderer.render(this.scene, this.camera);
+    }
 
     if (announce && this.callbacks.onProjectionAnnounce) {
       this.callbacks.onProjectionAnnounce(this.projection, this.eye);
@@ -473,8 +524,13 @@ export class VRRenderer {
     if ("requestVideoFrameCallback" in vid) {
       const onFrame = (now) => {
         if (this.vfcBoundVideo !== vid) return;
-        this.copyFrame();
-        this.decodedFrames++;
+        const maxFps = Number(this.profile?.maxRenderFps) || 0;
+        const minInterval = maxFps > 0 ? 1000 / maxFps - 2 : 0;
+        if (!minInterval || now - this.lastUploadMs >= minInterval) {
+          this.lastUploadMs = now;
+          this.copyFrame();
+          this.decodedFrames++;
+        }
         if (now - this.lastFpsCheck >= 1000) {
           this.currentVideoFps = Math.round((this.decodedFrames * 1000) / (now - this.lastFpsCheck));
           this.decodedFrames = 0;
@@ -508,6 +564,10 @@ export class VRRenderer {
     this.vfcBoundVideo = null;
     this.decodedFrames = 0;
     this.currentVideoFps = 0;
+    this._xrBifCache.clear();
+    this._xrBifLastGoodImg = null;
+    this._xrBifInFlight = false;
+    this._xrLogoCache.clear();
     if (this.eyeCtx && this.eyeCanvas) {
       this.eyeCtx.fillStyle = "#000";
       this.eyeCtx.fillRect(0, 0, this.eyeCanvas.width, this.eyeCanvas.height);
@@ -531,13 +591,24 @@ export class VRRenderer {
         return;
       }
       this.renderer.xr.enabled = true;
+      this.renderer.xr.setReferenceSpaceType("local");
       const session = await navigator.xr.requestSession("immersive-vr", {
         optionalFeatures: ["local-floor"],
       });
+      // Start playback within the user gesture if currently paused
+      if (this.player.paused()) {
+        this.player.play().catch(() => {});
+      }
+      await this.renderer.xr.setSession(session);
+      this.xrSession = session;
       this.xrActive = true;
       this.updateGeometry(false);
-      await this.renderer.xr.setSession(session);
+      this._initXrHud();
+      this._showXrHud(true);
       session.addEventListener("end", () => {
+        this.player.pause();
+        this._teardownXrHud();
+        this.xrSession = null;
         this.xrActive = false;
         this.renderer.xr.enabled = false;
         this.updateGeometry(false);
@@ -545,6 +616,773 @@ export class VRRenderer {
       });
     } catch (err) {
       this.showToast(`WebXR failed: ${err.message}`);
+    }
+  }
+
+  _formatXrTime(sec) {
+    if (!Number.isFinite(sec) || sec < 0) return "0:00";
+    const s = Math.floor(sec);
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const r = s % 60;
+    const pad = (n) => String(n).padStart(2, "0");
+    return h > 0 ? `${h}:${pad(m)}:${pad(r)}` : `${m}:${pad(r)}`;
+  }
+
+  _initXrHud() {
+    if (this.xrHud) return;
+
+    const W = 1120;
+    const H = 420;
+    const PANEL_Y = 180;
+    const canvas = document.createElement("canvas");
+    canvas.width = W;
+    canvas.height = H;
+    const ctx = canvas.getContext("2d");
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.minFilter = THREE.LinearFilter;
+    texture.magFilter = THREE.LinearFilter;
+
+    // Sleek single-card theater HUD (top 180px reserved for floating BIF preview on scrub hover; bottom 240px is the card)
+    const buttons = [
+      { id: "mute", x: 30, y: PANEL_Y + 72, w: 68, h: 72 },
+      { id: "recenter", x: 288, y: PANEL_Y + 72, w: 68, h: 72 },
+      { id: "fav", x: 928, y: PANEL_Y + 70, w: 74, h: 76 },
+      { id: "exit", x: 1012, y: PANEL_Y + 70, w: 74, h: 76, danger: true },
+    ];
+    const volRect = { x: 104, y: PANEL_Y + 76, w: 174, h: 64 };
+    const seekRect = { x: 158, y: PANEL_Y + 154, w: W - 316, h: 66 };
+
+    const geom = new THREE.PlaneBufferGeometry(2.7, 2.7 * (H / W));
+    const mat = new THREE.MeshBasicMaterial({
+      map: texture,
+      transparent: true,
+      depthTest: false,
+      depthWrite: false,
+    });
+    const mesh = new THREE.Mesh(geom, mat);
+    mesh.renderOrder = 999;
+    mesh.frustumCulled = false;
+
+    const group = new THREE.Group();
+    group.add(mesh);
+    group.position.set(0, 0.25, -4.4);
+    group.visible = false;
+    this.scene.add(group);
+
+    this.xrHud = {
+      group,
+      mesh,
+      canvas,
+      ctx,
+      texture,
+      panelY: PANEL_Y,
+      buttons,
+      seekRect,
+      volRect,
+      hoveredId: null,
+      hoverSeekRatio: null,
+      hoverVolRatio: null,
+      visibleUntil: 0,
+      lastDrawMs: 0,
+      raycaster: new THREE.Raycaster(),
+      tempMatrix: new THREE.Matrix4(),
+    };
+
+    // Attach laser pointers & trigger/grip listeners to both Quest controllers
+    this.xrControllers = [];
+    for (let i = 0; i < 2; i++) {
+      const ctrl = this.renderer.xr.getController(i);
+      const lineGeom = new THREE.BufferGeometry().setFromPoints([
+        new THREE.Vector3(0, 0, 0),
+        new THREE.Vector3(0, 0, -6.0),
+      ]);
+      const lineMat = new THREE.LineBasicMaterial({
+        color: 0xffae00,
+        transparent: true,
+        opacity: 0.85,
+        depthTest: false,
+      });
+      const ray = new THREE.Line(lineGeom, lineMat);
+      ray.renderOrder = 998;
+      ray.frustumCulled = false;
+      ctrl.add(ray);
+
+      const onSelect = () => this._onXrSelect(ctrl);
+      const onSelectEnd = () => {
+        if (this._xrDragCtrl === ctrl) {
+          const wasQuickTap = !this._xrDragActive && performance.now() - this._xrDragStartTime <= 260;
+          this._xrDragCtrl = null;
+          this._xrDragActive = false;
+          if (wasQuickTap && this.xrHud) {
+            if (this.xrHud.group.visible) {
+              this.xrHud.group.visible = false;
+            } else {
+              this._showXrHud(true);
+            }
+          }
+        }
+        if (this._xrVolCtrl === ctrl) {
+          this._xrVolCtrl = null;
+          this._showXrHud(false);
+        }
+        if (this._xrScrubCtrl === ctrl) {
+          if (this._xrScrubRatio !== null) {
+            const dur = this.player.duration();
+            if (Number.isFinite(dur) && dur > 0) {
+              this.player.currentTime(this._xrScrubRatio * dur);
+            }
+          }
+          this._xrScrubCtrl = null;
+          this._xrScrubRatio = null;
+          this._showXrHud(false);
+        }
+      };
+      const onSqueeze = () => {
+        if (!this.xrHud) return;
+        if (this.xrHud.group.visible) {
+          this.xrHud.group.visible = false;
+        } else {
+          this._showXrHud(true);
+        }
+      };
+      ctrl.addEventListener("selectstart", onSelect);
+      ctrl.addEventListener("selectend", onSelectEnd);
+      ctrl.addEventListener("squeezestart", onSqueeze);
+      this.scene.add(ctrl);
+      this.xrControllers.push({ ctrl, ray, onSelect, onSelectEnd, onSqueeze });
+    }
+    this._drawXrHud(true);
+  }
+
+  _roundRectPath(ctx, x, y, w, h, r) {
+    const rad = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + rad, y);
+    ctx.lineTo(x + w - rad, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + rad);
+    ctx.lineTo(x + w, y + h - rad);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
+    ctx.lineTo(x + rad, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - rad);
+    ctx.lineTo(x, y + rad);
+    ctx.quadraticCurveTo(x, y, x + rad, y);
+    ctx.closePath();
+  }
+
+  _teardownXrHud() {
+    if (this.xrControllers.length) {
+      for (const entry of this.xrControllers) {
+        entry.ctrl.removeEventListener("selectstart", entry.onSelect);
+        entry.ctrl.removeEventListener("selectend", entry.onSelectEnd);
+        entry.ctrl.removeEventListener("squeezestart", entry.onSqueeze);
+        entry.ctrl.remove(entry.ray);
+        entry.ray.geometry.dispose();
+        entry.ray.material.dispose();
+        this.scene.remove(entry.ctrl);
+      }
+      this.xrControllers = [];
+    }
+    if (this.xrHud) {
+      this.scene.remove(this.xrHud.group);
+      this.xrHud.mesh.geometry.dispose();
+      this.xrHud.mesh.material.dispose();
+      this.xrHud.texture.dispose();
+      this.xrHud = null;
+    }
+    this._xrScrubCtrl = null;
+    this._xrScrubRatio = null;
+    this._xrVolCtrl = null;
+    this._xrDragCtrl = null;
+    this._xrDragActive = false;
+    this._xrBifCache.clear();
+    this._xrBifLastGoodImg = null;
+    this._xrBifInFlight = false;
+    this._xrLogoCache.clear();
+    this.xrZoomFactor = 1.0;
+    this.xrDomeYaw = 0;
+    this.xrDomePitch = 0;
+    if (this.xrDomeGroup) this.xrDomeGroup.rotation.set(0, 0, 0, "YXZ");
+    this._xrPrevButtons = {};
+  }
+
+  _positionXrHudInFront() {
+    if (!this.xrHud) return;
+    const xrCam = this.renderer.xr.getCamera(this.camera);
+    const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(xrCam.quaternion).normalize();
+    const up = new THREE.Vector3(0, 1, 0).applyQuaternion(xrCam.quaternion).normalize();
+    const pos = xrCam.position
+      .clone()
+      .addScaledVector(forward, 4.4)
+      .addScaledVector(up, 0.25);
+    this.xrHud.group.position.copy(pos);
+    this.xrHud.group.quaternion.copy(xrCam.quaternion);
+  }
+
+  _showXrHud(reposition = false) {
+    if (!this.xrHud) return;
+    if (reposition) this._positionXrHudInFront();
+    this.xrHud.group.visible = true;
+    this.xrHud.visibleUntil = performance.now() + 6500;
+    this.xrHud.lastDrawMs = 0;
+    this._drawXrHud(true);
+  }
+
+  _getControllerAimAngles(ctrl) {
+    const m = this.xrHud.tempMatrix;
+    m.identity().extractRotation(ctrl.matrixWorld);
+    const dir = new THREE.Vector3(0, 0, -1).applyMatrix4(m).normalize();
+    return {
+      yaw: Math.atan2(-dir.x, -dir.z),
+      pitch: Math.asin(Math.max(-1, Math.min(1, dir.y))),
+    };
+  }
+
+  _hitTestXrController(ctrl, lockedMode = null) {
+    if (!this.xrHud || !this.xrHud.group.visible) return null;
+    const { raycaster, tempMatrix, mesh, canvas, buttons, seekRect, volRect } = this.xrHud;
+    tempMatrix.identity().extractRotation(ctrl.matrixWorld);
+    raycaster.ray.origin.setFromMatrixPosition(ctrl.matrixWorld);
+    raycaster.ray.direction.set(0, 0, -1).applyMatrix4(tempMatrix);
+    const hits = raycaster.intersectObject(mesh, false);
+    if (!hits.length || !hits[0].uv) return null;
+    const cx = hits[0].uv.x * canvas.width;
+    const cy = (1 - hits[0].uv.y) * canvas.height;
+    if (lockedMode === "seek") {
+      const ratio = Math.max(0, Math.min(1, (cx - seekRect.x) / seekRect.w));
+      return { type: "seek", id: "seek", ratio };
+    }
+    if (lockedMode === "volume") {
+      const ratio = Math.max(0, Math.min(1, (cx - volRect.x) / volRect.w));
+      return { type: "volume", id: "volume", ratio };
+    }
+    if (cy < this.xrHud.panelY) return null;
+    if (cx >= seekRect.x && cx <= seekRect.x + seekRect.w && cy >= seekRect.y && cy <= seekRect.y + seekRect.h) {
+      const ratio = Math.max(0, Math.min(1, (cx - seekRect.x) / seekRect.w));
+      return { type: "seek", id: "seek", ratio };
+    }
+    if (cx >= volRect.x && cx <= volRect.x + volRect.w && cy >= volRect.y && cy <= volRect.y + volRect.h) {
+      const ratio = Math.max(0, Math.min(1, (cx - volRect.x) / volRect.w));
+      return { type: "volume", id: "volume", ratio };
+    }
+    for (const b of buttons) {
+      if (cx >= b.x && cx <= b.x + b.w && cy >= b.y && cy <= b.y + b.h) {
+        return { type: "button", id: b.id };
+      }
+    }
+    return { type: "panel", id: null };
+  }
+
+  _onXrSelect(ctrl) {
+    if (!this.xrHud) return;
+    if (this.xrHud.group.visible) {
+      const hit = this._hitTestXrController(ctrl);
+      if (hit) {
+        if (hit.type === "seek") {
+          this._xrScrubCtrl = ctrl;
+          this._xrScrubRatio = hit.ratio;
+          this._showXrHud(false);
+          return;
+        }
+        if (hit.type === "volume") {
+          this._xrVolCtrl = ctrl;
+          this.player.muted(hit.ratio <= 0.01);
+          this.player.volume(hit.ratio);
+          this._showXrHud(false);
+          return;
+        }
+        if (hit.type === "button") {
+          switch (hit.id) {
+            case "fav":
+              if (this.callbacks?.toggleFavorite) {
+                Promise.resolve(this.callbacks.toggleFavorite()).then(() => this._drawXrHud(true));
+              }
+              break;
+            case "mute":
+              this.player.muted(!this.player.muted());
+              break;
+            case "recenter":
+              this._setXrZoom(1.0);
+              this.xrDomeYaw = 0;
+              this.xrDomePitch = 0;
+              if (this.xrDomeGroup) this.xrDomeGroup.rotation.set(0, 0, 0, "YXZ");
+              this._positionXrHudInFront();
+              break;
+            case "exit":
+              if (this.xrSession) this.xrSession.end().catch(() => {});
+              return;
+          }
+          this._showXrHud(false);
+          return;
+        }
+        // Clicked panel background: keep HUD open and extend timeout
+        this._showXrHud(false);
+        return;
+      }
+    }
+
+    // Quick Trigger toggles HUD on release; Long/dragged Trigger rotates VR camera angle
+    const aim = this._getControllerAimAngles(ctrl);
+    this._xrDragCtrl = ctrl;
+    this._xrDragActive = false;
+    this._xrDragStartTime = performance.now();
+    this._xrDragStartYaw = aim.yaw;
+    this._xrDragStartPitch = aim.pitch;
+    this._xrDragBaseYaw = this.xrDomeYaw;
+    this._xrDragBasePitch = this.xrDomePitch;
+  }
+
+  _setXrZoom(nextFactor) {
+    this.xrZoomFactor = Math.max(0.25, Math.min(1.75, nextFactor));
+    const zOffset = 50 - 50 / this.xrZoomFactor;
+    if (this.xrLeftMesh) this.xrLeftMesh.position.z = zOffset;
+    if (this.xrRightMesh) this.xrRightMesh.position.z = zOffset;
+  }
+
+  _getXrBifImage(url) {
+    if (!url) return null;
+    const cached = this._xrBifCache.get(url);
+    if (cached) {
+      if (cached.complete && cached.naturalWidth > 0) {
+        this._xrBifLastGoodImg = cached;
+        return cached;
+      }
+      return this._xrBifLastGoodImg;
+    }
+    const now = performance.now();
+    // Light 50ms spacing for smooth BIF scrubbing without flickering blank
+    if (now - this._xrBifLastFetchMs < 50) {
+      return this._xrBifLastGoodImg;
+    }
+    this._xrBifLastFetchMs = now;
+    const img = new Image();
+    img.decoding = "async";
+    img.onload = () => {
+      this._xrBifLastGoodImg = img;
+      if (this.xrHud && this.xrHud.group.visible) this._drawXrHud(true);
+    };
+    img.src = url;
+    this._xrBifCache.set(url, img);
+    if (this._xrBifCache.size > 48) {
+      const oldest = this._xrBifCache.keys().next().value;
+      this._xrBifCache.delete(oldest);
+    }
+    return this._xrBifLastGoodImg;
+  }
+
+  _getXrLogoImage(url) {
+    if (!url) return null;
+    const cached = this._xrLogoCache.get(url);
+    if (cached) {
+      return cached.ok && cached.img.complete && cached.img.naturalWidth > 0 ? cached.img : null;
+    }
+    const img = new Image();
+    img.decoding = "async";
+    const entry = { img, ok: false };
+    img.onload = () => {
+      entry.ok = true;
+      if (this.xrHud && this.xrHud.group.visible) this._drawXrHud(true);
+    };
+    img.onerror = () => {
+      entry.ok = false;
+    };
+    img.src = url;
+    this._xrLogoCache.set(url, entry);
+    if (this._xrLogoCache.size > 16) {
+      const oldest = this._xrLogoCache.keys().next().value;
+      this._xrLogoCache.delete(oldest);
+    }
+    return null;
+  }
+
+  _drawXrHud(force = false) {
+    if (!this.xrHud || !this.xrHud.group.visible) return;
+    const now = performance.now();
+    const minInterval = force ? 33 : 200;
+    if (now - this.xrHud.lastDrawMs < minInterval) return;
+    this.xrHud.lastDrawMs = now;
+
+    const { ctx, canvas, texture, panelY, buttons, seekRect, volRect, hoveredId, hoverSeekRatio, hoverVolRatio } = this.xrHud;
+    const W = canvas.width;
+    const H = canvas.height;
+    const panelH = H - panelY;
+
+    ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = "rgba(24, 25, 31, 0.92)";
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.12)";
+    ctx.lineWidth = 2;
+    this._roundRectPath(ctx, 8, panelY + 8, W - 16, panelH - 16, 30);
+    ctx.fill();
+    ctx.stroke();
+
+    // Top-left Emby/Jellyfin Movie or Collection Logo (subtle, aspect-preserved)
+    const logoUrl = (this.callbacks?.getLogoUrl && this.callbacks.getLogoUrl()) || "";
+    const logoImg = this._getXrLogoImage(logoUrl);
+    if (logoImg) {
+      const maxLogoW = 240;
+      const maxLogoH = 44;
+      const scale = Math.min(maxLogoW / logoImg.naturalWidth, maxLogoH / logoImg.naturalHeight);
+      const lw = Math.max(1, Math.round(logoImg.naturalWidth * scale));
+      const lh = Math.max(1, Math.round(logoImg.naturalHeight * scale));
+      ctx.drawImage(logoImg, 36, panelY + 20 + Math.round((maxLogoH - lh) / 2), lw, lh);
+    }
+
+    // Center hero: Movie Title + Actors below title
+    const rawTitle = (this.callbacks?.getTitle && this.callbacks.getTitle()) || "";
+    const title = rawTitle.length > 46 ? `${rawTitle.slice(0, 43)}…` : rawTitle;
+    const actorsList = (this.callbacks?.getActors && this.callbacks.getActors()) || [];
+    const actorsRaw = actorsList.slice(0, 5).join(", ");
+    const actorsText = actorsRaw.length > 56 ? `${actorsRaw.slice(0, 53)}…` : actorsRaw;
+
+    if (title) {
+      ctx.fillStyle = "rgba(242, 245, 252, 0.96)";
+      ctx.font = "600 26px system-ui, -apple-system, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(title, W / 2, actorsText ? panelY + 86 : panelY + 104);
+    }
+    if (actorsText) {
+      ctx.fillStyle = "rgba(186, 194, 214, 0.82)";
+      ctx.font = "400 18px system-ui, -apple-system, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(actorsText, W / 2, panelY + 120);
+    }
+
+    const cur = this.player.currentTime() || 0;
+    const dur = this.player.duration() || 0;
+    const pct = this._xrScrubRatio !== null ? this._xrScrubRatio : dur > 0 ? Math.max(0, Math.min(1, cur / dur)) : 0;
+    const isFav = Boolean(this.callbacks?.isFavorite && this.callbacks.isFavorite());
+    const muted = Boolean(this.player.muted() || (this.player.volume() || 0) <= 0.01);
+
+    // Draw clean vector icons on the left & right (hover pill only, no heavy outlines)
+    for (const b of buttons) {
+      const hovered = hoveredId === b.id;
+      const cx = b.x + b.w / 2;
+      const cy = b.y + b.h / 2;
+      if (hovered) {
+        ctx.fillStyle = b.danger ? "rgba(224, 72, 72, 0.35)" : "rgba(255, 255, 255, 0.14)";
+        this._roundRectPath(ctx, b.x, b.y, b.w, b.h, 18);
+        ctx.fill();
+      }
+
+      ctx.save();
+      ctx.strokeStyle = b.danger && hovered ? "#ff7b7b" : "#dce1ec";
+      ctx.fillStyle = b.danger && hovered ? "#ff7b7b" : "#dce1ec";
+      ctx.lineWidth = 3.5;
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+
+      if (b.id === "mute") {
+        // Speaker cone
+        ctx.beginPath();
+        ctx.moveTo(cx - 16, cy - 7);
+        ctx.lineTo(cx - 7, cy - 7);
+        ctx.lineTo(cx + 4, cy - 16);
+        ctx.lineTo(cx + 4, cy + 16);
+        ctx.lineTo(cx - 7, cy + 7);
+        ctx.lineTo(cx - 16, cy + 7);
+        ctx.closePath();
+        ctx.fill();
+        if (muted) {
+          ctx.beginPath();
+          ctx.moveTo(cx + 10, cy - 7);
+          ctx.lineTo(cx + 22, cy + 7);
+          ctx.moveTo(cx + 22, cy - 7);
+          ctx.lineTo(cx + 10, cy + 7);
+          ctx.stroke();
+        } else {
+          ctx.beginPath();
+          ctx.arc(cx + 6, cy, 8, -0.7, 0.7);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(cx + 6, cy, 15, -0.75, 0.75);
+          ctx.stroke();
+        }
+      } else if (b.id === "recenter") {
+        // Clean recenter crosshair target
+        ctx.beginPath();
+        ctx.arc(cx, cy, 14, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(cx, cy, 4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.moveTo(cx, cy - 21);
+        ctx.lineTo(cx, cy - 11);
+        ctx.moveTo(cx, cy + 11);
+        ctx.lineTo(cx, cy + 21);
+        ctx.moveTo(cx - 21, cy);
+        ctx.lineTo(cx - 11, cy);
+        ctx.moveTo(cx + 11, cy);
+        ctx.lineTo(cx + 21, cy);
+        ctx.stroke();
+      } else if (b.id === "fav") {
+        // 5-point star: hollow when unfavorited, solid amber when favorited
+        const outerR = 18;
+        const innerR = 8;
+        ctx.beginPath();
+        for (let k = 0; k < 10; k++) {
+          const rad = k % 2 === 0 ? outerR : innerR;
+          const ang = -Math.PI / 2 + (k * Math.PI) / 5;
+          const px = cx + Math.cos(ang) * rad;
+          const py = cy + Math.sin(ang) * rad;
+          if (k === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        if (isFav) {
+          ctx.fillStyle = "#ffae00";
+          ctx.strokeStyle = "#ffae00";
+          ctx.fill();
+          ctx.stroke();
+        } else {
+          ctx.strokeStyle = hovered ? "#ffae00" : "#dce1ec";
+          ctx.stroke();
+        }
+      } else if (b.id === "exit") {
+        // Clean X icon to exit back to browser
+        ctx.lineWidth = 4.5;
+        ctx.beginPath();
+        ctx.moveTo(cx - 13, cy - 13);
+        ctx.lineTo(cx + 13, cy + 13);
+        ctx.moveTo(cx + 13, cy - 13);
+        ctx.lineTo(cx - 13, cy + 13);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // Inline Volume slider bar (next to speaker icon, with hover cursor line)
+    const volLevel = muted ? 0 : Math.max(0, Math.min(1, Number(this.player.volume()) || 0));
+    const vBarY = volRect.y + volRect.h / 2 - 4;
+    const vBarH = 8;
+    ctx.fillStyle = hoveredId === "volume" ? "rgba(255, 255, 255, 0.32)" : "rgba(255, 255, 255, 0.20)";
+    this._roundRectPath(ctx, volRect.x, vBarY, volRect.w, vBarH, 4);
+    ctx.fill();
+
+    ctx.fillStyle = hoveredId === "volume" ? "#ffd15c" : "#f0a538";
+    this._roundRectPath(ctx, volRect.x, vBarY, Math.max(8, volRect.w * volLevel), vBarH, 4);
+    ctx.fill();
+
+    if (hoverVolRatio !== null) {
+      const vx = volRect.x + volRect.w * hoverVolRatio;
+      ctx.fillStyle = "rgba(255, 255, 255, 0.95)";
+      ctx.fillRect(vx - 1.5, vBarY - 8, 3, vBarH + 16);
+
+      const pillW = 58;
+      const pillX = Math.max(volRect.x, Math.min(volRect.x + volRect.w - pillW, vx - pillW / 2));
+      ctx.fillStyle = "#f0a538";
+      this._roundRectPath(ctx, pillX, vBarY - 32, pillW, 22, 7);
+      ctx.fill();
+      ctx.fillStyle = "#111218";
+      ctx.font = "700 14px system-ui, -apple-system, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(`${Math.round(hoverVolRatio * 100)}%`, pillX + pillW / 2, vBarY - 21);
+    }
+
+    ctx.fillStyle = "#ffffff";
+    ctx.beginPath();
+    ctx.arc(volRect.x + volRect.w * volLevel, vBarY + vBarH / 2, 9, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Bottom Timeline row: current time (left) — sleek amber bar with white dot — duration (right)
+    const barY = seekRect.y + seekRect.h / 2 - 4;
+    const barH = 8;
+    ctx.fillStyle = "rgba(205, 210, 224, 0.78)";
+    ctx.font = "500 20px ui-monospace, SFMono-Regular, system-ui, sans-serif";
+    ctx.textBaseline = "middle";
+    ctx.textAlign = "left";
+    ctx.fillText(this._formatXrTime(cur), 38, barY + barH / 2);
+    ctx.textAlign = "right";
+    ctx.fillText(this._formatXrTime(dur), W - 38, barY + barH / 2);
+
+    ctx.fillStyle = hoveredId === "seek" ? "rgba(255, 255, 255, 0.30)" : "rgba(255, 255, 255, 0.18)";
+    this._roundRectPath(ctx, seekRect.x, barY, seekRect.w, barH, 4);
+    ctx.fill();
+
+    ctx.fillStyle = hoveredId === "seek" ? "#ffd15c" : "#f0a538";
+    this._roundRectPath(ctx, seekRect.x, barY, Math.max(8, seekRect.w * pct), barH, 4);
+    ctx.fill();
+
+    // Hover seek cursor line + floating BIF thumbnail (when available) + timestamp pill
+    if (hoverSeekRatio !== null && dur > 0) {
+      const hoverSec = hoverSeekRatio * dur;
+      const hx = seekRect.x + seekRect.w * hoverSeekRatio;
+      ctx.fillStyle = "rgba(255, 255, 255, 0.95)";
+      ctx.fillRect(hx - 1.5, barY - 8, 3, barH + 16);
+
+      const previewLabel = this._formatXrTime(hoverSec);
+      const bifUrl = this.callbacks?.getBifFrameUrl ? this.callbacks.getBifFrameUrl(hoverSec) : null;
+      const bifImg = this._getXrBifImage(bifUrl);
+
+      if (bifImg) {
+        const boxW = 264;
+        const boxH = 166;
+        const boxX = Math.max(12, Math.min(W - boxW - 12, hx - boxW / 2));
+        const boxY = 6;
+        ctx.fillStyle = "rgba(18, 19, 25, 0.96)";
+        ctx.strokeStyle = "#f0a538";
+        ctx.lineWidth = 3;
+        this._roundRectPath(ctx, boxX, boxY, boxW, boxH, 16);
+        ctx.fill();
+        ctx.stroke();
+
+        const iw = bifImg.naturalWidth;
+        const ih = bifImg.naturalHeight;
+        let sx = 0, sy = 0, sw = iw, sh = ih;
+        if (this.projection.endsWith("_SBS") || this.projection === "FLAT_CROP") {
+          sw = iw * 0.5;
+        } else if (this.projection.endsWith("_TB")) {
+          sh = ih * 0.5;
+        }
+        ctx.save();
+        this._roundRectPath(ctx, boxX + 6, boxY + 6, boxW - 12, 128, 10);
+        ctx.clip();
+        ctx.drawImage(bifImg, sx, sy, sw, sh, boxX + 6, boxY + 6, boxW - 12, 128);
+        ctx.restore();
+
+        ctx.fillStyle = "#ffffff";
+        ctx.font = "700 19px system-ui, -apple-system, sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(previewLabel, boxX + boxW / 2, boxY + 150);
+      } else {
+        const pillW = 86;
+        const pillX = Math.max(seekRect.x, Math.min(seekRect.x + seekRect.w - pillW, hx - pillW / 2));
+        ctx.fillStyle = "#f0a538";
+        this._roundRectPath(ctx, pillX, barY - 34, pillW, 24, 8);
+        ctx.fill();
+        ctx.fillStyle = "#111218";
+        ctx.font = "700 16px system-ui, -apple-system, sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(previewLabel, pillX + pillW / 2, barY - 22);
+      }
+    }
+
+    // Crisp white seek knob
+    ctx.fillStyle = "#ffffff";
+    ctx.beginPath();
+    ctx.arc(seekRect.x + seekRect.w * pct, barY + barH / 2, 11, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.textBaseline = "alphabetic";
+    texture.needsUpdate = true;
+  }
+
+  _updateXrControllersAndHud() {
+    if (!this.xrActive || !this.xrHud) return;
+    const now = performance.now();
+
+    // Auto-hide HUD after inactivity (pause timer while scrubbing)
+    if (this._xrScrubCtrl) {
+      this.xrHud.visibleUntil = now + 6500;
+    } else if (this.xrHud.group.visible && now > this.xrHud.visibleUntil) {
+      this.xrHud.group.visible = false;
+    }
+
+    // Manual Long-Trigger drag camera angle rotation (yaw + pitch)
+    if (this._xrDragCtrl) {
+      const aim = this._getControllerAimAngles(this._xrDragCtrl);
+      let dyaw = aim.yaw - this._xrDragStartYaw;
+      if (dyaw > Math.PI) dyaw -= Math.PI * 2;
+      if (dyaw < -Math.PI) dyaw += Math.PI * 2;
+      const dpitch = aim.pitch - this._xrDragStartPitch;
+      if (!this._xrDragActive && (now - this._xrDragStartTime > 220 || Math.hypot(dyaw, dpitch) > 0.06)) {
+        this._xrDragActive = true;
+        this._xrDragStartYaw = aim.yaw;
+        this._xrDragStartPitch = aim.pitch;
+        this._xrDragBaseYaw = this.xrDomeYaw;
+        this._xrDragBasePitch = this.xrDomePitch;
+      } else if (this._xrDragActive) {
+        this.xrDomeYaw = this._xrDragBaseYaw + dyaw * 1.4;
+        this.xrDomePitch = Math.max(-1.15, Math.min(1.15, this._xrDragBasePitch + dpitch * 1.4));
+        this.xrDomeGroup.rotation.set(this.xrDomePitch, this.xrDomeYaw, 0, "YXZ");
+      }
+    }
+
+    // Show laser rays only when HUD is visible, track hover & live trigger-drag scrubbing/volume
+    let nextHover = null;
+    let nextSeekRatio = null;
+    let nextVolRatio = null;
+    const quantize = (r) => Math.round(r * 300) / 300;
+    for (const entry of this.xrControllers) {
+      entry.ray.visible = this.xrHud.group.visible;
+      if (this.xrHud.group.visible) {
+        const isScrubbingThis = this._xrScrubCtrl === entry.ctrl;
+        const isVolDraggingThis = this._xrVolCtrl === entry.ctrl;
+        const locked = isScrubbingThis ? "seek" : isVolDraggingThis ? "volume" : null;
+        const hit = this._hitTestXrController(entry.ctrl, locked);
+        if (isScrubbingThis && hit) {
+          this._xrScrubRatio = hit.ratio;
+          nextSeekRatio = quantize(hit.ratio);
+          nextHover = "seek";
+        } else if (isVolDraggingThis && hit) {
+          this.player.muted(hit.ratio <= 0.01);
+          this.player.volume(hit.ratio);
+          nextVolRatio = quantize(hit.ratio);
+          nextHover = "volume";
+        } else if (hit && hit.id && !nextHover) {
+          nextHover = hit.id;
+          if (hit.type === "seek") nextSeekRatio = quantize(hit.ratio);
+          if (hit.type === "volume") nextVolRatio = quantize(hit.ratio);
+        }
+      }
+    }
+    if (nextHover || this._xrScrubCtrl || this._xrVolCtrl) {
+      this.xrHud.visibleUntil = now + 6500;
+    }
+    const hoverChanged =
+      nextHover !== this.xrHud.hoveredId ||
+      nextSeekRatio !== this.xrHud.hoverSeekRatio ||
+      nextVolRatio !== this.xrHud.hoverVolRatio;
+    this.xrHud.hoveredId = nextHover;
+    this.xrHud.hoverSeekRatio = nextSeekRatio;
+    this.xrHud.hoverVolRatio = nextVolRatio;
+    if (this.xrHud.group.visible) {
+      this._drawXrHud(hoverChanged || Boolean(this._xrVolCtrl));
+    }
+
+    // Poll Quest / WebXR controller buttons & thumbstick (A/X play-pause, B/Y exit VR, stick X seek, stick Y zoom)
+    if (!this.xrSession || !this.xrSession.inputSources) return;
+    for (let i = 0; i < this.xrSession.inputSources.length; i++) {
+      const gp = this.xrSession.inputSources[i]?.gamepad;
+      if (!gp) continue;
+      const pressed = (idx) => {
+        const key = `${i}:${idx}`;
+        const down = Boolean(gp.buttons?.[idx]?.pressed);
+        const prev = Boolean(this._xrPrevButtons[key]);
+        this._xrPrevButtons[key] = down;
+        return down && !prev;
+      };
+      // Button 4 = A/X (Play/Pause), Button 5 = B/Y (Exit VR)
+      if (pressed(4)) {
+        this.player.paused() ? this.player.play().catch(() => {}) : this.player.pause();
+        this._showXrHud(false);
+      }
+      if (pressed(5)) {
+        this.xrSession.end().catch(() => {});
+        return;
+      }
+      // Dominant-axis thumbstick lock: left/right skips ±10s (silent, no HUD pop-up), up/down zooms smoothly
+      const rawX = Math.abs(gp.axes?.[2] || 0) >= Math.abs(gp.axes?.[0] || 0) ? gp.axes?.[2] || 0 : gp.axes?.[0] || 0;
+      const rawY = Math.abs(gp.axes?.[3] || 0) >= Math.abs(gp.axes?.[1] || 0) ? gp.axes?.[3] || 0 : gp.axes?.[1] || 0;
+      const absX = Math.abs(rawX);
+      const absY = Math.abs(rawY);
+
+      if (absX > 0.65 && absX > absY * 1.5 && now > this._xrStickCooldown) {
+        this._xrStickCooldown = now + 450;
+        const delta = rawX > 0 ? 10 : -10;
+        const dur = this.player.duration();
+        const maxT = Number.isFinite(dur) ? dur : Infinity;
+        this.player.currentTime(Math.max(0, Math.min(maxT, (this.player.currentTime() || 0) + delta)));
+        if (this.xrHud.group.visible) this._drawXrHud(true);
+      } else if (absY > 0.35 && absY > absX * 1.5) {
+        this._setXrZoom(this.xrZoomFactor - rawY * 0.004);
+        if (this.xrHud.group.visible) this._drawXrHud(true);
+      }
     }
   }
 
@@ -838,13 +1676,14 @@ export class VRRenderer {
 
   _startLoop() {
     const renderStep = () => {
-      if (this.projection === "FLAT") return;
-
       if (this.xrActive) {
         this.copyFrame();
+        this._updateXrControllersAndHud();
         this.renderer.render(this.scene, this.camera);
         return;
       }
+
+      if (this.projection === "FLAT" && !this.xrActive) return;
 
       if (this.projection !== "FLAT_CROP") {
         if (this.keysPressed.a) { this.lon -= 1.5; this.cameraDirty = true; }
