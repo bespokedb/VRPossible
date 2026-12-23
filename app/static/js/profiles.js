@@ -115,6 +115,7 @@ export const HARDWARE_PRESETS = {
     pixelRatio: 1.0,
     meshWidth: 36,
     meshHeight: 24,
+    maxRenderFps: 30,
     antialias: false,
     metalVideoWorkaround: false,
     fov: 75,
@@ -135,7 +136,7 @@ export const HARDWARE_PRESETS = {
     fov: 75,
     dragSensitivity: 0.22,
     invertDrag: false,
-    enableWebXR: false,
+    enableWebXR: true,
   },
 };
 

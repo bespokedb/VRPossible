@@ -168,6 +168,8 @@ async def browse_local_media(
     folders: list[dict[str, Any]] = []
     items: list[dict[str, Any]] = []
     q = search.strip().lower()
+    auth = request.app.state.auth_manager
+    resume_map = auth.get_resume_map(_favorites_owner_key(request))
 
     for entry in sorted(current_dir.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower())):
         if entry.name.startswith("."):
@@ -231,9 +233,10 @@ async def browse_local_media(
             )
 
         stat = entry.stat()
+        local_id = f"local:{token}"
         items.append(
             {
-                "id": f"local:{token}",
+                "id": local_id,
                 "source": "local",
                 "playback_source": "local_mount",
                 "title": title,
@@ -252,11 +255,12 @@ async def browse_local_media(
                 "resolution": resolution_label(width, height),
                 "codec": codec,
                 "duration_seconds": nfo.get("duration_seconds", 0),
-                "resume_seconds": 0,
+                "resume_seconds": resume_map.get(local_id, 0.0),
                 "projection": projection,
                 "chapters": nfo.get("chapters", []),
                 "subtitles": subtitles,
                 "poster_url": poster_url,
+                "logo_url": "",
                 "stream_url": f"/api/library/local/stream/{token}",
                 "has_bif": bif_path is not None,
                 "bif_meta_url": f"/api/library/local/bif/{token}/meta" if bif_path else None,
@@ -414,7 +418,7 @@ async def list_server_items(
 ) -> dict[str, Any]:
     client = _get_media_client(request)
     try:
-        return await client.get_items(
+        result = await client.get_items(
             parent_id=parent_id,
             search=search,
             genre=genre,
@@ -426,6 +430,12 @@ async def list_server_items(
             sort_by=sort_by,
             sort_order=sort_order,
         )
+        auth = request.app.state.auth_manager
+        resume_map = auth.get_resume_map(_favorites_owner_key(request))
+        for item in result.get("items") or []:
+            if not item.get("resume_seconds") and item.get("id") in resume_map:
+                item["resume_seconds"] = resume_map[item["id"]]
+        return result
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"Failed fetching items from {client.server_type}: {exc}") from exc
 
@@ -461,11 +471,14 @@ async def proxy_server_image(
     request: Request,
     item_id: str,
     maxWidth: int = Query(default=480, ge=64, le=1920),
+    imageType: str = Query(default="Primary"),
 ) -> Response:
     item_id = _validate_upstream_id(item_id, "item_id")
+    if imageType not in {"Primary", "Logo", "Thumb", "Backdrop"}:
+        raise HTTPException(status_code=400, detail="Invalid imageType")
     client = _get_media_client(request)
     try:
-        data, content_type = await client.fetch_image(item_id, max_width=maxWidth)
+        data, content_type = await client.fetch_image(item_id, max_width=maxWidth, image_type=imageType)
     except Exception as exc:
         raise HTTPException(status_code=404, detail=f"Image unavailable: {exc}") from exc
     return Response(content=data, media_type=content_type, headers={"Cache-Control": "public, max-age=3600"})
@@ -603,6 +616,13 @@ class FavoriteToggleRequest(BaseModel):
     item: dict[str, Any]
 
 
+class ResumeSaveRequest(BaseModel):
+    item_id: str
+    position_seconds: float = 0.0
+    duration_seconds: float = 0.0
+    incognito: bool = False
+
+
 def _favorites_owner_key(request: Request) -> str:
     session = getattr(request.state, "auth_session", None)
     if session and session.auth_mode in {"media_server", "local_sqlite"} and session.username:
@@ -638,6 +658,25 @@ async def delete_favorite(request: Request, item_id: str) -> dict[str, Any]:
     owner = _favorites_owner_key(request)
     auth.remove_favorite(owner, item_id)
     return {"ok": True, "favorited": False, "item_id": item_id}
+
+
+@router.get("/resume")
+async def get_resume_positions(request: Request) -> dict[str, Any]:
+    auth = request.app.state.auth_manager
+    owner = _favorites_owner_key(request)
+    return {"positions": auth.get_resume_map(owner)}
+
+
+@router.post("/resume")
+async def save_resume_position(request: Request, body: ResumeSaveRequest) -> dict[str, Any]:
+    if body.incognito:
+        return {"ok": True, "skipped": True, "reason": "Incognito mode enabled"}
+    if not body.item_id or len(body.item_id) > MAX_FAVORITE_ID_LEN:
+        raise HTTPException(status_code=400, detail="Invalid item_id")
+    auth = request.app.state.auth_manager
+    owner = _favorites_owner_key(request)
+    auth.save_resume_position(owner, body.item_id, body.position_seconds, body.duration_seconds)
+    return {"ok": True, "item_id": body.item_id, "position_seconds": body.position_seconds}
 
 
 @router.post("/server/playback")

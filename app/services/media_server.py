@@ -493,7 +493,8 @@ class MediaServerClient:
         media_sources = item.get("MediaSources") or []
         source_id = str(media_sources[0].get("Id")) if media_sources and media_sources[0].get("Id") else item_id
 
-        has_primary_image = bool((item.get("ImageTags") or {}).get("Primary"))
+        image_tags = item.get("ImageTags") or {}
+        has_primary_image = bool(image_tags.get("Primary"))
         if local_artwork is not None and not has_primary_image:
             poster_url = f"/api/library/local/poster/{local_rel_token}"
         elif has_primary_image:
@@ -502,6 +503,17 @@ class MediaServerClient:
             poster_url = f"/api/library/local/bif/{local_rel_token}/poster"
         else:
             poster_url = ""
+
+        # Logo URL: item Logo first, then Parent/Collection Logo fallback
+        logo_url = ""
+        if image_tags.get("Logo"):
+            logo_url = f"/api/library/server/image/{item_id}?imageType=Logo&maxWidth=320"
+        elif item.get("ParentLogoItemId") and item.get("ParentLogoImageTag"):
+            logo_url = f"/api/library/server/image/{item['ParentLogoItemId']}?imageType=Logo&maxWidth=320"
+        elif item.get("SeriesId"):
+            logo_url = f"/api/library/server/image/{item['SeriesId']}?imageType=Logo&maxWidth=320"
+        elif item.get("ParentId"):
+            logo_url = f"/api/library/server/image/{item['ParentId']}?imageType=Logo&maxWidth=320"
 
         # Stream URL prefers zero-proxy local mount when mapped
         trickplay: dict[str, Any] | None = None
@@ -605,6 +617,7 @@ class MediaServerClient:
             "chapters": chapters,
             "subtitles": subtitles,
             "poster_url": poster_url,
+            "logo_url": logo_url,
             "stream_url": stream_url,
             "has_bif": bool(self.server_type == "emby" and (local_bif_path is not None or not local_rel_token)),
             "bif_meta_url": bif_meta_url,
@@ -619,8 +632,14 @@ class MediaServerClient:
         """Direct static byte-range stream URL (no transcoding)."""
         return self._url(f"/Videos/{item_id}/stream?static=true")
 
-    async def fetch_image(self, item_id: str, max_width: int = 480) -> tuple[bytes, str]:
-        url = self._url(f"/Items/{item_id}/Images/Primary")
+    async def fetch_image(
+        self,
+        item_id: str,
+        max_width: int = 480,
+        image_type: str = "Primary",
+    ) -> tuple[bytes, str]:
+        safe_type = image_type if image_type in {"Primary", "Logo", "Thumb", "Backdrop"} else "Primary"
+        url = self._url(f"/Items/{item_id}/Images/{safe_type}")
         async with create_backend_client(self.settings, timeout=15.0) as client:
             resp = await client.get(url, headers=self._headers(), params={"maxWidth": max_width, "quality": 85})
             resp.raise_for_status()

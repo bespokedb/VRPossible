@@ -8,6 +8,7 @@ certificate uploads, and a persistent local Root CA fallback.
 from __future__ import annotations
 
 import asyncio
+import atexit
 import datetime
 import ipaddress
 import os
@@ -79,6 +80,36 @@ class ActiveCertInfo:
     domain: str = ""
 
 
+def _write_file_atomic(target: Path, data: bytes, mode: int = 0o600) -> None:
+    """Atomically write sensitive or config files with owner-only permissions from birth."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp", dir=str(target.parent))
+    try:
+        os.chmod(tmp_name, mode)
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_name, target)
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+
+
+def _sweep_stale_dns_tmp() -> None:
+    """Clean up any orphaned manual DNS-01 hook temp directories left behind by a prior crash."""
+    tmp_root = Path(tempfile.gettempdir())
+    try:
+        for entry in tmp_root.glob("vrpossible-dns-*"):
+            if entry.is_dir():
+                shutil.rmtree(entry, ignore_errors=True)
+    except OSError:
+        pass
+
+
 class TLSManager:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
@@ -92,6 +123,8 @@ class TLSManager:
         self._manual_proc: subprocess.Popen[str] | None = None
         self._manual_signal_file: Path | None = None
         self._manual_challenge_info: dict[str, Any] | None = None
+        _sweep_stale_dns_tmp()
+        atexit.register(self.cancel_manual_dns01)
 
     def _ensure_dirs(self) -> None:
         self.local_dir.mkdir(parents=True, exist_ok=True)
@@ -366,8 +399,11 @@ class TLSManager:
         if not certbot:
             return {"ok": False, "error": "certbot is not installed in this environment"}
 
-        self.do_ini_path.write_text(f"dns_digitalocean_token = {do_token.strip()}\n", encoding="utf-8")
-        os.chmod(self.do_ini_path, 0o600)
+        _write_file_atomic(
+            self.do_ini_path,
+            f"dns_digitalocean_token = {do_token.strip()}\n".encode("utf-8"),
+            mode=0o600,
+        )
 
         cmd = [
             certbot,
@@ -614,8 +650,12 @@ class TLSManager:
         if self._manual_proc and self._manual_proc.poll() is None:
             try:
                 self._manual_proc.terminate()
+                self._manual_proc.wait(timeout=5)
             except Exception:
-                pass
+                try:
+                    self._manual_proc.kill()
+                except Exception:
+                    pass
         self._manual_proc = None
         self._manual_signal_file = None
         self._manual_challenge_info = None
@@ -638,9 +678,8 @@ class TLSManager:
 
         cert_path = self.custom_dir / "fullchain.pem"
         key_path = self.custom_dir / "privkey.pem"
-        cert_path.write_bytes(cert_bytes + b"\n")
-        key_path.write_bytes(key_bytes + b"\n")
-        os.chmod(key_path, 0o600)
+        _write_file_atomic(cert_path, cert_bytes + b"\n", mode=0o644)
+        _write_file_atomic(key_path, key_bytes + b"\n", mode=0o600)
 
         save_settings(self.settings, {"tls_mode": "custom", "wizard_completed": True})
         return {"ok": True, "mode": "custom", "restart_required": True}

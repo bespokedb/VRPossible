@@ -235,6 +235,12 @@ export class BifScrubController {
     return active;
   }
 
+  getBifFrameUrl(seconds) {
+    if (!this.bifMeta || !this.bifFrameBase) return null;
+    const idx = this._frameIndexForTime(seconds);
+    return idx >= 0 ? `${this.bifFrameBase}/${idx}` : null;
+  }
+
   _frameIndexForTime(seconds) {
     if (!this.bifMeta || !this.bifMeta.timestamps_sec?.length) return -1;
     const arr = this.bifMeta.timestamps_sec;

@@ -125,6 +125,14 @@ class AuthManager:
                     created_at INTEGER NOT NULL,
                     PRIMARY KEY (owner_key, item_id)
                 );
+                CREATE TABLE IF NOT EXISTS resume_positions (
+                    owner_key TEXT NOT NULL,
+                    item_id TEXT NOT NULL,
+                    position_seconds REAL NOT NULL,
+                    duration_seconds REAL NOT NULL DEFAULT 0,
+                    updated_at INTEGER NOT NULL,
+                    PRIMARY KEY (owner_key, item_id)
+                );
                 """
             )
         try:
@@ -386,6 +394,44 @@ class AuthManager:
                 (owner_key, item_id),
             )
             return cur.rowcount > 0
+
+    # --- Server-Side Playback Resume Positions (local /media + fallback for Emby/Jellyfin) ---
+
+    def get_resume_map(self, owner_key: str) -> dict[str, float]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT item_id, position_seconds FROM resume_positions WHERE owner_key = ?",
+                (owner_key,),
+            ).fetchall()
+        return {str(row["item_id"]): float(row["position_seconds"]) for row in rows}
+
+    def save_resume_position(
+        self,
+        owner_key: str,
+        item_id: str,
+        position_seconds: float,
+        duration_seconds: float = 0.0,
+    ) -> None:
+        pos = max(0.0, float(position_seconds or 0.0))
+        dur = max(0.0, float(duration_seconds or 0.0))
+        if pos < 5.0 or (dur > 30.0 and pos >= dur * 0.96):
+            with self._connect() as conn:
+                conn.execute(
+                    "DELETE FROM resume_positions WHERE owner_key = ? AND item_id = ?",
+                    (owner_key, item_id),
+                )
+            return
+        now = int(time.time())
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT INTO resume_positions (owner_key, item_id, position_seconds, duration_seconds, updated_at) "
+                "VALUES (?, ?, ?, ?, ?) "
+                "ON CONFLICT(owner_key, item_id) DO UPDATE SET "
+                "position_seconds = excluded.position_seconds, "
+                "duration_seconds = excluded.duration_seconds, "
+                "updated_at = excluded.updated_at",
+                (owner_key, item_id, round(pos, 2), round(dur, 2), now),
+            )
 
     # --- Helpers ---
 
